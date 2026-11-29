@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  models: read          # GITHUB_TOKEN may call GitHub Models (free tier)
 
 concurrency:
   group: daily-verse
@@ -39,13 +38,24 @@ jobs:
       - name: Run the Verse
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # any OpenAI-compatible provider; GitHub Models was retired on 2026-07-30
+          MODEL_URL: ${{ vars.MODEL_URL }}
+          MODEL_TOKEN: ${{ secrets.MODEL_TOKEN }}
           ARCHIVE_REPO: kugguk/zyntalic-verse-archive
           TRACK: ${{ matrix.track }}
-          MODEL: ${{ matrix.model }}
+          MODEL: ${{ vars[format('MODEL_{0}', matrix.track)] || matrix.model }}
           JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'meta/Llama-3.3-70B-Instruct' }}
           TURN_SECONDS: ${{ matrix.turn }}
           RUN_MINUTES: ${{ inputs.minutes || '120' }}
           ENGINE_ZIP: space/site/verse/engine/zyntalic-zip.wasm
           PYTHONUNBUFFERED: "1"
+          # only main writes to the archive; a run from dev or qa is a dry run kept as an artifact
+          DRY_RUN: ${{ github.ref_name != 'main' && '1' || '' }}
         run: python runner/verse_daily.py
+      - name: Keep dry-run output
+        if: ${{ always() && github.ref_name != 'main' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: verse-${{ matrix.track }}-${{ github.ref_name }}
+          path: out/tracks
+          retention-days: 14
