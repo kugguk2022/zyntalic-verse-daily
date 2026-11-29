@@ -36,6 +36,8 @@ import random
 import re
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -196,6 +198,24 @@ def ask_judge(prompt: str) -> dict | None:
 
 
 diag_left = 3
+API_HEADERS = {"Content-Type": "application/json", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28"}
+
+
+class _KeepPost(urllib.request.HTTPRedirectHandler):
+    """urllib turns a redirected POST into a GET and drops the body. Keep the POST;
+    keep the token only when the redirect stays on the same host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        global diag_left
+        old, new = urllib.parse.urlparse(req.full_url).hostname, urllib.parse.urlparse(newurl).hostname
+        if diag_left > 0:
+            print(f"model endpoint redirected: HTTP {code} {old} -> {newurl.split('?')[0]}")
+        hdrs = {k: v for k, v in req.header_items() if old == new or k.lower() != "authorization"}
+        return urllib.request.Request(newurl, data=req.data, headers=hdrs, method=req.get_method())
+
+
+_opener = urllib.request.build_opener(_KeepPost)
 
 
 def _read_json(r) -> dict:
@@ -207,7 +227,7 @@ def _read_json(r) -> dict:
     except ValueError:
         if diag_left > 0:
             diag_left -= 1
-            print(f"non-JSON model reply: HTTP {r.status} type={r.headers.get('Content-Type')} "
+            print(f"non-JSON model reply from {r.geturl().split('?')[0]}: HTTP {r.status} type={r.headers.get('Content-Type')} "
                   f"encoding={r.headers.get('Content-Encoding')} bytes={len(raw)} body={raw[:240]!r}")
         raise
 
@@ -216,10 +236,10 @@ def _post(prompt: str, model: str, token: str, temperature: float):
     body = json.dumps({"model": model, "temperature": temperature, "max_tokens": 200,
                        "messages": [{"role": "system", "content": "Reply with one JSON object only."},
                                     {"role": "user", "content": prompt}]}).encode()
-    req = urllib.request.Request(MODEL_URL, data=body, headers={
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
+    req = urllib.request.Request(MODEL_URL, data=body, method="POST",
+                                 headers={"Authorization": f"Bearer {token}", **API_HEADERS})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with _opener.open(req, timeout=60) as r:
             text = _read_json(r)["choices"][0]["message"]["content"]
         m = re.search(r"\{[\s\S]*\}", text)
         return (json.loads(m.group(0)) if m else None), None
@@ -239,12 +259,11 @@ def ask_model(prompt: str) -> dict | None:
     body = json.dumps({"model": MODEL, "temperature": 0.8, "max_tokens": 350,
                        "messages": [{"role": "system", "content": "Reply with one JSON object only."},
                                     {"role": "user", "content": prompt}]}).encode()
-    req = urllib.request.Request(MODEL_URL, data=body, headers={
-        "Authorization": f"Bearer {GH_TOKEN}", "Content-Type": "application/json",
-        "Accept": "application/json"})
+    req = urllib.request.Request(MODEL_URL, data=body, method="POST",
+                                 headers={"Authorization": f"Bearer {GH_TOKEN}", **API_HEADERS})
     calls += 1
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with _opener.open(req, timeout=60) as r:
             data = _read_json(r)
         text = data["choices"][0]["message"]["content"]
         m = re.search(r"\{[\s\S]*\}", text)
