@@ -195,6 +195,23 @@ def ask_judge(prompt: str) -> dict | None:
     return r
 
 
+diag_left = 3
+
+
+def _read_json(r) -> dict:
+    """Parse a model reply; when it is not JSON, log what actually came back (first few times)."""
+    global diag_left
+    raw = r.read()
+    try:
+        return json.loads(raw)
+    except ValueError:
+        if diag_left > 0:
+            diag_left -= 1
+            print(f"non-JSON model reply: HTTP {r.status} type={r.headers.get('Content-Type')} "
+                  f"encoding={r.headers.get('Content-Encoding')} bytes={len(raw)} body={raw[:240]!r}")
+        raise
+
+
 def _post(prompt: str, model: str, token: str, temperature: float):
     body = json.dumps({"model": model, "temperature": temperature, "max_tokens": 200,
                        "messages": [{"role": "system", "content": "Reply with one JSON object only."},
@@ -203,7 +220,7 @@ def _post(prompt: str, model: str, token: str, temperature: float):
         "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
-            text = json.loads(r.read())["choices"][0]["message"]["content"]
+            text = _read_json(r)["choices"][0]["message"]["content"]
         m = re.search(r"\{[\s\S]*\}", text)
         return (json.loads(m.group(0)) if m else None), None
     except urllib.error.HTTPError as e:
@@ -228,7 +245,7 @@ def ask_model(prompt: str) -> dict | None:
     calls += 1
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
-            data = json.loads(r.read())
+            data = _read_json(r)
         text = data["choices"][0]["message"]["content"]
         m = re.search(r"\{[\s\S]*\}", text)
         fails = 0
@@ -379,6 +396,11 @@ def now() -> str:
 
 
 def main():
+    if not DRY and not HF_TOKEN:
+        # without the token nothing is saved and every run restarts from zero: say so loudly
+        print("::error::HF_TOKEN secret is missing, so this run could not be saved. "
+              "Add it under Settings > Secrets and variables > Actions (see README, One-time setup).")
+        sys.exit(1)
     translate_text, version = load_engine()
     state = load_state()
     state_ref[0] = state
