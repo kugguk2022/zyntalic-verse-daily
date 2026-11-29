@@ -29,6 +29,26 @@ The Space reads the archive live in the browser, so it changes every day **witho
   fate draws moves/topics), `rules` (no model). Models via GitHub Models' free tier; when a daily
   limit is hit, that track falls back to rules. Every turn records who wrote it.
 
+## Topic adherence
+The subject of each turn is fixed by the runner; form, moves, dialect and space stay free to evolve.
+- **Inputs:** list the subjects we want covered in [`inputs/topics.json`](inputs/README.md). They are
+  merged into the topic bank and served first, until each has had its `min_turns` in that run.
+- **Scheduler:** the next subject is the least-covered one (inputs first, then all-time counts),
+  not a random draw. On the `random` track fate can still cut a segment short, never an input's.
+- **Gate:** a model line must contain a word of its assigned subject. A miss gets one stricter
+  retry; a second miss is dropped and replaced by a rules line. Nothing off-subject is saved.
+- **Moves:** `change topic` is only legal on the turn where the scheduler changed the subject.
+- **Reward:** the judge also scores adherence (1-5) and it multiplies the move reward.
+- **Metrics per run:** `adherence_first_try` (model lines on subject before any retry),
+  `adherence_judge`, `gate` counts, `coverage` of inputs, and the dropped lines in `rejects`.
+- **Regression:** a run whose first-try adherence falls more than 0.10 below the best of the last
+  7 runs fails its job, after the day has been saved. `ADHERE_STRICT=0` turns that into a warning.
+- **Seed:** each run is seeded with `date:run:track`, recorded in the run entry.
+
+## Branches
+`dev` → `qa` → `main`. The schedule and the archive belong to `main`; a manual run from another
+branch is a dry run whose output is kept as a workflow artifact. `ci.yml` runs the tests on all three.
+
 ## Prime v1 (target, about 6 months)
 The dashboard tracks a scorecard for the leading track (7-run averages): coherence ≥ 4.0/5,
 engagement ≥ 3.8/5, variety ≥ 0.75 distinct word pairs, 250 adopted dialect words, 30% of lines
@@ -47,6 +67,7 @@ Keep the repo public: public repos have unlimited Actions minutes (4 × 2 h a da
 
 ## Local test
 ```
+python -m pytest -q tests
 TRACK=rules DRY_RUN=1 RUN_MINUTES=1 TURN_SECONDS=1 \
 ENGINE_ZIP=space/site/verse/engine/zyntalic-zip.wasm python runner/verse_daily.py
 ```

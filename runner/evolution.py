@@ -138,11 +138,13 @@ def sample_move(state: dict, who: str, moves: list, rng: random.Random) -> str:
 
 def judge_prompt(prev: dict, t: dict) -> str:
     return f"""Rate one exchange from a debate between two AI characters, as a strict, fair reader.
+Assigned subject: {t.get('subject') or '(none)'}
 {prev['who']}: {prev['en']}
 {t['who']}: {t['en']}
 coherence: does the reply make sense and respond to the previous line (1-5)?
 engagement: is it interesting, specific and in character (1-5)?
-Reply ONLY JSON: {{"coherence":n,"engagement":n}}"""
+adherence: is the reply plainly about the assigned subject (1 = left it, 5 = squarely on it)?
+Reply ONLY JSON: {{"coherence":n,"engagement":n,"adherence":n}}"""
 
 
 def learn(state: dict, who: str, move: str, reward: float, moves: list, lr: float = 0.25):

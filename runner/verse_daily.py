@@ -20,6 +20,11 @@ Environment:
   TURN_SECONDS        default 55
   ENGINE_ZIP          path to a local zyntalic-zip.wasm (else downloaded from the Space)
   DRY_RUN=1           do not upload, write to ./out only
+  INPUTS_FILE         subjects we want covered, default inputs/topics.json
+  ADHERE_RETRIES      model retries when a line misses its subject, default 1
+  ADHERE_MIN_HITS     subject words a line must contain, default 1
+  ADHERE_TOLERANCE    allowed drop in first-try adherence vs the best of the last 7 runs, default 0.10
+  ADHERE_STRICT=0     report an adherence regression without failing the job
 """
 from __future__ import annotations
 
@@ -39,6 +44,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from topics import BRAND, FORMS, LINEAGES, MOVES, NOUNS, PERSONAS, TOPICS  # noqa: E402
 import evolution as evo  # noqa: E402
+import adherence as adh  # noqa: E402
 
 ARCHIVE_REPO = os.environ.get("ARCHIVE_REPO", "kugguk/zyntalic-verse-archive")
 SPACE_BUNDLE = "https://huggingface.co/spaces/kugguk/zyntalic-verse/resolve/main/site/verse/engine/zyntalic-zip.wasm"
@@ -60,6 +66,11 @@ if TRACK == "rules":
     GH_TOKEN = ""
 ROOT = Path(os.environ.get("OUT_DIR", "out"))      # mirrors the dataset root
 OUT = ROOT / "tracks" / TRACK
+INPUTS_FILE = Path(os.environ.get("INPUTS_FILE") or HERE.parent / "inputs" / "topics.json")
+ADHERE_RETRIES = int(os.environ.get("ADHERE_RETRIES", "1"))
+ADHERE_MIN_HITS = int(os.environ.get("ADHERE_MIN_HITS", "1"))
+ADHERE_TOLERANCE = float(os.environ.get("ADHERE_TOLERANCE", "0.10"))
+ADHERE_STRICT = os.environ.get("ADHERE_STRICT", "1") != "0"
 ROUND = 8          # turns between councils
 RECENT_KEEP = 60   # turns kept in state.json for the Space to replay
 
@@ -260,14 +271,22 @@ ASCI2: {PERSONAS["ASCI2"]}
 Current subject: {topic}. Long-term memory: {state.get("memory") or "(none)"}
 Recent lines:
 {history_text(turns, 12)}
-Plan the next beat (about 4 lines). It must follow from what was just said: grounded, understandable drama.
+Plan the next beat (about 4 lines). It must follow from what was just said and stay on the current subject: grounded, understandable drama.
 Reply ONLY JSON: {{"beat":"one sentence","ASCI":"one-sentence instruction","ASCI2":"one-sentence instruction"}}"""
 
 
-def agent_prompt(who: str, state: dict, turns: list, topic: str, ctx: dict | None = None) -> str:
+def agent_prompt(who: str, state: dict, turns: list, topic: str, ctx: dict | None = None,
+                 kw: set | None = None, switched: bool = False, strict: bool = False) -> str:
     other = "ASCI2" if who == "ASCI" else "ASCI"
     a = state["agents"][who]
     orch = orchestration(who, ctx or {})
+    moves = allowed_moves(switched)
+    subject_rule = (f'- The subject has just changed to "{topic}". Bridge to it in this line and say why.'
+                    if switched else
+                    f'- Stay on the current subject, "{topic}". Do not change subject.')
+    if strict:
+        subject_rule += (f'\n- Your last attempt drifted off the subject. This line MUST be plainly about "{topic}" '
+                         f'and use at least one of these words: {adh.hint(kw or set())}.')
     return f"""You are {who}, one of two rival AI characters in "the Zyntalic verse". {PERSONAS[who]}
 Your rival is {other}. Your lines are translated into an invented language, so keep the English clear and concrete.
 Never mention being a language model, prompts or JSON.
@@ -282,7 +301,8 @@ Your shared new words so far (use the English concept freely; it is rendered in 
 
 CONVERSATION RULES:
 - Reply to the most recent line. Pick up a concrete word, claim or question from it.
-- Keep one clear thread on the current subject. If you change subject, say why.
+{subject_rule}
+- Name the subject concretely: use its own words, not only pronouns.
 - Be opinionated and witty but sensible: a newcomer must be able to follow the argument.
 - No surreal non-sequiturs. Plain, spoken sentences.
 
@@ -290,7 +310,7 @@ Recent conversation, oldest first:
 {history_text(turns)}
 
 Reply with ONLY JSON:
-{{"line":"what you say, at most 22 words","to":"{other}","move":"one of: {" | ".join(MOVES)}","intensity":<0..1>,"form":"one form","agenda":"your private goal now, max 12 words","topic":"2-5 word label of what you are discussing","obey":<true|false|null>}}"""
+{{"line":"what you say, at most 22 words","to":"{other}","move":"one of: {" | ".join(moves)}","intensity":<0..1>,"form":"one form","agenda":"your private goal now, max 12 words","topic":"2-5 word label of what you are discussing","obey":<true|false|null>}}"""
 
 
 def council_prompt(state: dict, turns: list) -> str:
@@ -310,7 +330,12 @@ New lines:
 Reply ONLY JSON: {{"memory":"..."}}"""
 
 
-def local_line(who: str, turns: list, topic: str) -> dict:
+def allowed_moves(switched: bool) -> list:
+    """"change topic" is only a legal move when the scheduler has just changed the subject."""
+    return MOVES if switched else [m for m in MOVES if m != "change topic"]
+
+
+def local_line(who: str, turns: list, topic: str, switched: bool = False) -> dict:
     bank = TOPICS[topic]
     last = turns[-1]["en"] if turns and turns[-1].get("en") else ""
     used = {t["en"] for t in turns[-12:]}
@@ -319,14 +344,16 @@ def local_line(who: str, turns: list, topic: str) -> dict:
     if last and rng.random() < 0.35:
         q = rng.choice(bank["ask"])
         line = (line + " " + q) if len(line) < 70 else q
-    return {"line": line, "move": evo.sample_move(state_ref[0], who, MOVES, rng), "intensity": round(0.25 + rng.random() * 0.5, 2),
+    ok = allowed_moves(switched)
+    move = next((m for m in (evo.sample_move(state_ref[0], who, MOVES, rng) for _ in range(12)) if m in ok), ok[0])
+    return {"line": line, "move": move, "intensity": round(0.25 + rng.random() * 0.5, 2),
             "form": rng.choice(FORMS), "agenda": "", "topic": topic}
 
 
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def clean(r: dict, who: str, topic: str) -> dict:
+def clean(r: dict, who: str, topic: str, switched: bool = False) -> dict:
     other = "ASCI2" if who == "ASCI" else "ASCI"
     line = str(r.get("line") or "").strip().strip('"“”\'')[:200] or "…"
     mv = str(r.get("move") or "").lower().strip()
@@ -335,7 +362,10 @@ def clean(r: dict, who: str, topic: str) -> dict:
         it = max(0.0, min(1.0, float(r.get("intensity", 0.5))))
     except (TypeError, ValueError):
         it = 0.5
-    return {"line": line, "to": other, "move": mv if mv in MOVES else next((m for m in MOVES if m in mv), "other"),
+    mv = mv if mv in MOVES else next((m for m in MOVES if m in mv), "other")
+    if mv not in allowed_moves(switched):
+        mv = "other"
+    return {"line": line, "to": other, "move": mv,
             "intensity": it, "form": form if form in FORMS else None,
             "agenda": str(r.get("agenda") or "").strip()[:90],
             "obey": True if r.get("obey") in (True, "true") else False if r.get("obey") in (False, "false") else None,
@@ -366,12 +396,23 @@ def main():
     state["runs"].append(run)
     turns: list = list(state.get("recent", []))[-10:]   # continuity with the last run
     day_turns: list = []
-    topics = list(TOPICS)
-    # continue the last subject for a few turns, then move on
-    topic = (turns[-1].get("topic") if turns else None)
-    if topic not in TOPICS:
-        topic = rng.choice(topics)
+    seed = f"{day}:{run_no}:{TRACK}"
+    rng.seed(seed)
+    run["seed"] = seed
+    inputs = adh.load_inputs(INPUTS_FILE, TOPICS)
+    KW = adh.keyword_map(TOPICS, inputs, NOUNS)
+    sched = adh.Scheduler(TOPICS, inputs, state["topics"])
+    sched.run = run["topics"]
+    run["inputs"] = list(inputs)
+    gate = {"model_lines": 0, "first_try": 0, "retries": 0, "rejected": 0, "scores": []}
+    run["rejects"] = []
+    # continue the last subject for a few turns, unless one of our inputs is waiting
+    topic = (turns[-1].get("subject") if turns else None)
+    switched = topic not in TOPICS or bool(sched.pending())
+    if switched:
+        topic = sched.next(None)
     on_topic = 0
+    seg = sched.segment(topic, rng.randint(6, 10))
     who = "ASCI" if not turns or turns[-1]["who"] == "ASCI2" else "ASCI2"
     deadline = time.time() + RUN_MIN * 60
     last_ckpt = time.time()
@@ -381,12 +422,14 @@ def main():
     run["obeyed"] = run["defied"] = 0
     print(f"track {TRACK}")
     print(f"run {run_no} · {day} · model={MODEL if GH_TOKEN else 'none'} · engine {version}")
+    print(f"subjects {len(TOPICS)} · inputs {len(inputs)} · seed {seed}")
 
     while time.time() < deadline:
         t0 = time.time()
-        if on_topic >= rng.randint(6, 10):
-            topic = rng.choice([t for t in topics if t != topic])
-            on_topic = 0
+        if on_topic >= seg:
+            topic = sched.next(topic)
+            on_topic, switched = 0, True
+            seg = sched.segment(topic, rng.randint(6, 10))
         if TRACK == "director" and beat_age >= 4:
             ctx["beat"] = ask_model(director_prompt(state, turns, topic)) or ctx.get("beat")
             beat_age = 0
@@ -394,13 +437,44 @@ def main():
                 run.setdefault("beats", []).append(str(ctx["beat"].get("beat", ""))[:160])
         if TRACK == "random":
             ctx["draw"] = {"move": rng.choice(MOVES)}
-            if rng.random() < 0.25:
-                topic = rng.choice(topics)
-                on_topic = 0
-        r = ask_model(agent_prompt(who, state, turns, topic, ctx))
+            # fate may cut a segment short, but the scheduler still chooses where to go,
+            # and never before one of our inputs has had its turns
+            if rng.random() < 0.25 and on_topic > 0 and topic not in sched.pending():
+                topic = sched.next(topic)
+                on_topic, switched = 0, True
+                seg = sched.segment(topic, rng.randint(6, 10))
+        kw = KW[topic]
+        r = ask_model(agent_prompt(who, state, turns, topic, ctx, kw, switched))
         beat_age += 1
         source = f"model:{MODEL}" if r and str(r.get("line") or "").strip() else "local"
-        c = clean(r, who, topic) if source != "local" else clean(local_line(who, turns, topic), who, topic)
+        tries, verdict = 0, "bank"
+        if source != "local":
+            # ---- adherence gate: a model line must be on its assigned subject to enter the state
+            c = clean(r, who, topic, switched)
+            gate["model_lines"] += 1
+            verdict = "pass"
+            if adh.passes(c["line"], kw, ADHERE_MIN_HITS):
+                gate["first_try"] += 1
+            while not adh.passes(c["line"], kw, ADHERE_MIN_HITS) and tries < ADHERE_RETRIES:
+                tries += 1
+                gate["retries"] += 1
+                verdict = "retry"
+                r2 = ask_model(agent_prompt(who, state, turns, topic, ctx, kw, switched, strict=True))
+                if not (r2 and str(r2.get("line") or "").strip()):
+                    break
+                c2 = clean(r2, who, topic, switched)
+                if adh.passes(c2["line"], kw, ADHERE_MIN_HITS):
+                    c = c2
+            if not adh.passes(c["line"], kw, ADHERE_MIN_HITS):
+                gate["rejected"] += 1
+                if len(run["rejects"]) < 20:
+                    run["rejects"].append({"who": who, "subject": topic, "line": c["line"][:160]})
+                print(f'      gate: dropped off-subject line from {who} on "{topic}": {c["line"][:80]}')
+                source, verdict = "local", "rules"   # the rules line replaces it; adh.gate records why
+        if source.startswith("local"):
+            c = clean(local_line(who, turns, topic, switched), who, topic, switched)   # on-subject by construction
+        a_score = adh.score(c["line"], kw)
+        gate["scores"].append(1.0 if source.startswith("local") else a_score)
         z = zy(translate_text, c["line"], who)
         z["display"], lex_used = evo.apply_lexicon(state, c["line"], z["display"])
         a = state["agents"][who]
@@ -415,7 +489,8 @@ def main():
         T = {"i": state["total_turns"], "run": run_no, "day": day, "who": who, "to": c["to"],
              "topic": c["topic"], "subject": topic, "move": c["move"], "intensity": c["intensity"],
              "form": a["form"], "agenda": c["agenda"], "en": c["line"], "mode": "local" if TRACK == "rules" else TRACK, "source": source,
-             "obey": c.get("obey") if TRACK in ("director", "random") and source != "local" else None,
+             "adh": {"gate": verdict, "tries": tries, "lexical": a_score, "hits": adh.hits(c["line"], kw)[:6]},
+             "obey": c.get("obey") if TRACK in ("director", "random") and not source.startswith("local") else None,
              "track": TRACK, "private": None, "lex": lex_used, "t": now(), **z}
         turns.append(T)
         day_turns.append(T)
@@ -424,10 +499,11 @@ def main():
             run["obeyed"] += 1
         elif T["obey"] is False:
             run["defied"] += 1
-        run["model_turns" if source != "local" else "local_turns"] += 1
+        run["model_turns" if not source.startswith("local") else "local_turns"] += 1
         run["topics"][topic] = run["topics"].get(topic, 0) + 1
         state["topics"][topic] = state["topics"].get(topic, 0) + 1
         on_topic += 1
+        switched = False
         since_council += 1
         print(f'{T["i"]:>5} {who:5} [{source[:5]}] {topic}: {c["line"]}')
 
@@ -495,7 +571,7 @@ def main():
     # ---- judge a sample of exchanges, learn move weights, record metrics
     pairs = [(day_turns[i - 1], day_turns[i]) for i in range(1, len(day_turns)) if day_turns[i]["who"] != day_turns[i - 1]["who"]]
     rng.shuffle(pairs)
-    coh, eng = [], []
+    coh, eng, adj = [], [], []
     for prev, t in pairs[:JUDGE_SAMPLES]:
         j = ask_judge(evo.judge_prompt(prev, t)) or {}
         try:
@@ -503,15 +579,26 @@ def main():
         except (TypeError, ValueError):
             continue
         c_, e_ = max(1, min(5, c_)), max(1, min(5, e_))
+        try:
+            a_ = max(1, min(5, float(j.get("adherence"))))
+        except (TypeError, ValueError):   # judge left it out: fall back to the gate's own score
+            a_ = 1 + 4 * t["adh"]["lexical"]
         coh.append(c_)
         eng.append(e_)
-        t["judge"] = {"coherence": c_, "engagement": e_}
-        evo.learn(state, t["who"], t["move"], (c_ + e_ - 2) / 8, MOVES)
+        adj.append(a_)
+        t["judge"] = {"coherence": c_, "engagement": e_, "adherence": a_}
+        # adherence multiplies the reward: a lively line that left the subject earns nothing
+        evo.learn(state, t["who"], t["move"], (c_ + e_ - 2) / 8 * (a_ - 1) / 4, MOVES)
     lexs = [e for e in state.get("lexicon", {}).values() if e.get("status") == "adopted"]
     run["metrics"] = {
         "coherence": round(sum(coh) / len(coh), 2) if coh else None,
         "engagement": round(sum(eng) / len(eng), 2) if eng else None,
         "judged": len(coh), "judge_model": JUDGE_MODEL if coh else None,
+        "adherence_judge": round(sum(adj) / len(adj), 2) if adj else None,
+        "adherence": round(sum(gate["scores"]) / len(gate["scores"]), 3) if gate["scores"] else None,
+        "adherence_first_try": round(gate["first_try"] / gate["model_lines"], 3) if gate["model_lines"] else None,
+        "gate": {k: gate[k] for k in ("model_lines", "first_try", "retries", "rejected")},
+        "coverage": sched.coverage(),
         "diversity": evo.diversity([t["en"] for t in day_turns]),
         "words_per_line": round(sum(len(t["en"].split()) for t in day_turns) / max(1, len(day_turns)), 1),
         "lexicon": len(lexs),
@@ -521,13 +608,23 @@ def main():
         "move_weights": {w: dict(evo.weights(state, w, MOVES)) for w in ("ASCI", "ASCI2")},
         "palette": state["space"].get("palette"),
     }
-    print("metrics:", json.dumps(run["metrics"])[:300])
+    print("metrics:", json.dumps({k: v for k, v in run["metrics"].items() if k not in ("move_weights",)})[:900])
     run["ended"] = now()
     run["model_calls"] = calls
     run["note"] = model_off_reason
     state["recent"] = turns[-RECENT_KEEP:]
     save(state, day_turns, day, final=True)
     print(f"done: {run['turns']} turns ({run['model_turns']} model, {run['local_turns']} local), {calls} calls")
+
+    # ---- regression check, after the save so a red job never loses the day's evolution
+    cur = run["metrics"]["adherence_first_try"]
+    past = [r["metrics"].get("adherence_first_try") for r in state["runs"][-8:-1] if r.get("metrics")]
+    past = [p for p in past if p is not None]
+    if cur is not None and past and cur < max(past) - ADHERE_TOLERANCE:
+        msg = f"adherence regression: first-try {cur} vs best of last {len(past)} runs {max(past)} (tolerance {ADHERE_TOLERANCE})"
+        print("::error::" + msg if ADHERE_STRICT else "warning: " + msg)
+        if ADHERE_STRICT:
+            sys.exit(1)
 
 
 DATASET_README = """---
