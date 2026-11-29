@@ -33,6 +33,23 @@ def test_inputs_merge_and_generic_bank(tmp_path):
     assert "villain" in kw["antagonists in games"]
 
 
+def test_generic_template_words_are_not_subject_keywords(tmp_path):
+    t = bank()
+    inputs = adh.load_inputs(write_inputs(tmp_path, ["antagonists in games"]), t)
+    kw = adh.keyword_map(t, inputs, NOUNS)["antagonists in games"]
+    assert not adh.passes("Bring proof about quantum machines.", kw)
+    assert not {"proof", "rule", "rumour", "story"} & kw
+    assert all(adh.passes(line, kw) for side in ("ASCI", "ASCI2", "ask") for line in t["antagonists in games"][side])
+
+
+def test_two_letter_explicit_keyword_matches(tmp_path):
+    t = bank()
+    inputs = adh.load_inputs(write_inputs(tmp_path, [{"topic": "artificial intelligence", "keywords": ["AI"]}]), t)
+    kw = adh.keyword_map(t, inputs, NOUNS)["artificial intelligence"]
+    assert adh.passes("AI can reason.", kw)
+    assert not adh.passes("It is up to us.", kw)
+
+
 def test_missing_inputs_file_is_fine(tmp_path):
     assert adh.load_inputs(tmp_path / "nope.json", bank()) == {}
 

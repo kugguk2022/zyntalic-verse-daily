@@ -21,6 +21,7 @@ from pathlib import Path
 from evolution import STOP
 
 W = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]{2,}")
+W2 = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]+")      # also two-letter tokens, for explicit keywords like "AI"
 EXTRA_STOP = set("versus between with what who for the and from into about".split())
 
 GENERIC = {   # stance bank for an input that brings no lines of its own
@@ -51,12 +52,18 @@ def words(text: str) -> set[str]:
             if w.lower() not in STOP and w.lower() not in EXTRA_STOP}
 
 
+def tokens(text: str) -> set[str]:
+    """Every word of a line, unfiltered. Only used to intersect with a subject's keywords."""
+    return {norm(w) for w in W2.findall(text or "")}
+
+
 # ------------------------------------------------------------------ inputs
 
 def load_inputs(path: Path, topics: dict, default_min: int = 6) -> dict:
     """Merge inputs/topics.json into the topic bank (in place).
 
-    Returns {topic: {"min_turns": n, "keywords": [...]}} for the inputs only.
+    Returns {topic: {"min_turns": n, "keywords": [...], "generic": [sides]}} for the inputs
+    only; "generic" lists the sides whose lines were generated from the neutral templates.
     Accepted entries: a plain string, or an object with "topic" and optional
     "keywords", "min_turns", "ASCI", "ASCI2", "ask".
     """
@@ -72,21 +79,25 @@ def load_inputs(path: Path, topics: dict, default_min: int = 6) -> dict:
         if not name:
             continue
         bank = dict(topics.get(name, {}))
+        generic = []
         for k in ("ASCI", "ASCI2", "ask"):
             lines = [str(s) for s in (e.get(k) or []) if str(s).strip()]
             if lines:
                 bank[k] = lines
             elif k not in bank:
                 bank[k] = [s.format(t=name, T=name[:1].upper() + name[1:]) for s in GENERIC[k]]
+                generic.append(k)
         topics[name] = bank
         inputs[name] = {"min_turns": max(1, int(e.get("min_turns", default_min))),
-                        "keywords": [str(k) for k in (e.get("keywords") or [])]}
+                        "keywords": [str(k) for k in (e.get("keywords") or [])],
+                        "generic": generic}
     return inputs
 
 
 def keyword_map(topics: dict, inputs: dict, nouns: set) -> dict:
     """Words that count as being on a subject: its name, its explicit
-    keywords, and the curated nouns that occur in its stance lines."""
+    keywords, and the curated nouns that occur in its own stance lines. Lines generated
+    from the neutral templates say nothing about the subject, so they add no keywords."""
     nn = {norm(n) for n in nouns}
     out = {}
     for name, bank in topics.items():
@@ -94,6 +105,8 @@ def keyword_map(topics: dict, inputs: dict, nouns: set) -> dict:
         for k in inputs.get(name, {}).get("keywords", []):
             kw |= words(k) or {norm(k)}
         for side in ("ASCI", "ASCI2", "ask"):
+            if side in inputs.get(name, {}).get("generic", []):
+                continue
             for line in bank.get(side, []):
                 kw |= words(line) & nn
         out[name] = kw
@@ -103,7 +116,7 @@ def keyword_map(topics: dict, inputs: dict, nouns: set) -> dict:
 # ------------------------------------------------------------------ gate
 
 def hits(line: str, kw: set) -> list[str]:
-    return sorted(words(line) & kw)
+    return sorted(tokens(line) & kw)
 
 
 def score(line: str, kw: set) -> float:
