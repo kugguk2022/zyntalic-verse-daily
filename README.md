@@ -26,8 +26,11 @@ The Space reads the archive live in the browser, so it changes every day **witho
   scores (exponential weights) and its learned style is fed back into its prompt.
 - **Space:** after every 8 turns the agents agree on a palette and atmosphere.
 - **Tracks:** `free` (Llama 3.1 8B), `director` (Phi-4 with a director), `random` (Ministral 3B,
-  fate draws moves/topics), `rules` (no model). Models via GitHub Models' free tier; when a daily
-  limit is hit, that track falls back to rules. Every turn records who wrote it.
+  fate draws moves/topics), `rules` (no model). Models come from any OpenAI-compatible provider
+  set with `MODEL_URL` (variable) and `MODEL_TOKEN` (secret); `MODEL_free`, `MODEL_director`,
+  `MODEL_random` and `JUDGE_MODEL` variables pick the model ids. GitHub Models, the original free
+  provider, was retired on 2026-07-30. With no provider, or when a daily limit is hit, a track
+  falls back to rules. Every turn records who wrote it.
 
 ## Topic adherence
 The subject of each turn is fixed by the runner; form, moves, dialect and space stay free to evolve.

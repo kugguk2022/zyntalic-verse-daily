@@ -5,17 +5,18 @@ every line with the real zyntalic engine, and saves the evolving state to a
 Hugging Face dataset so the Space can start from where the last run ended.
 
 Who writes the English lines:
-  * an open model through GitHub Models (free, uses the workflow's GITHUB_TOKEN),
-  * or, when that is unavailable or the daily budget is used up, local rules
+  * an open model through any OpenAI-compatible chat endpoint (MODEL_URL + MODEL_TOKEN),
+  * or, when none is configured, it is unavailable or the daily budget is used up, local rules
     from topics.py. Every turn records which one wrote it ("source").
 
 Environment:
   HF_TOKEN            write token for the archive dataset (required to save)
   ARCHIVE_REPO        dataset id, default kugguk/zyntalic-verse-archive
-  GITHUB_TOKEN        token for GitHub Models (optional)
-  MODEL               default meta/Meta-Llama-3.1-8B-Instruct
-  MODEL_URL           default https://models.github.ai/inference/chat/completions
-  MAX_MODEL_CALLS     default 140 (GitHub Models free tier allows ~150/day)
+  MODEL_URL           OpenAI-compatible chat completions URL (no default: GitHub Models,
+                      the original provider, was retired on 2026-07-30)
+  MODEL_TOKEN         bearer token for MODEL_URL
+  MODEL               model id at that provider
+  MAX_MODEL_CALLS     default 140
   RUN_MINUTES         default 120
   TURN_SECONDS        default 55
   ENGINE_ZIP          path to a local zyntalic-zip.wasm (else downloaded from the Space)
@@ -51,8 +52,8 @@ import adherence as adh  # noqa: E402
 ARCHIVE_REPO = os.environ.get("ARCHIVE_REPO", "kugguk/zyntalic-verse-archive")
 SPACE_BUNDLE = "https://huggingface.co/spaces/kugguk/zyntalic-verse/resolve/main/site/verse/engine/zyntalic-zip.wasm"
 MODEL = os.environ.get("MODEL") or "meta/Meta-Llama-3.1-8B-Instruct"
-MODEL_URL = os.environ.get("MODEL_URL", "https://models.github.ai/inference/chat/completions")
-GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+MODEL_URL = os.environ.get("MODEL_URL") or ""
+GH_TOKEN = (os.environ.get("MODEL_TOKEN") or "") if MODEL_URL else ""   # token for the model provider
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
 MAX_CALLS = int(os.environ.get("MAX_MODEL_CALLS", "140"))
 RUN_MIN = float(os.environ.get("RUN_MINUTES", "120"))
@@ -198,24 +199,7 @@ def ask_judge(prompt: str) -> dict | None:
 
 
 diag_left = 3
-API_HEADERS = {"Content-Type": "application/json", "Accept": "application/vnd.github+json",
-               "X-GitHub-Api-Version": "2022-11-28"}
-
-
-class _KeepPost(urllib.request.HTTPRedirectHandler):
-    """urllib turns a redirected POST into a GET and drops the body. Keep the POST;
-    keep the token only when the redirect stays on the same host."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        global diag_left
-        old, new = urllib.parse.urlparse(req.full_url).hostname, urllib.parse.urlparse(newurl).hostname
-        if diag_left > 0:
-            print(f"model endpoint redirected: HTTP {code} {old} -> {newurl.split('?')[0]}")
-        hdrs = {k: v for k, v in req.header_items() if old == new or k.lower() != "authorization"}
-        return urllib.request.Request(newurl, data=req.data, headers=hdrs, method=req.get_method())
-
-
-_opener = urllib.request.build_opener(_KeepPost)
+API_HEADERS = {"Content-Type": "application/json", "Accept": "application/json"}
 
 
 def _read_json(r) -> dict:
@@ -239,7 +223,7 @@ def _post(prompt: str, model: str, token: str, temperature: float):
     req = urllib.request.Request(MODEL_URL, data=body, method="POST",
                                  headers={"Authorization": f"Bearer {token}", **API_HEADERS})
     try:
-        with _opener.open(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:
             text = _read_json(r)["choices"][0]["message"]["content"]
         m = re.search(r"\{[\s\S]*\}", text)
         return (json.loads(m.group(0)) if m else None), None
@@ -263,7 +247,7 @@ def ask_model(prompt: str) -> dict | None:
                                  headers={"Authorization": f"Bearer {GH_TOKEN}", **API_HEADERS})
     calls += 1
     try:
-        with _opener.open(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:
             data = _read_json(r)
         text = data["choices"][0]["message"]["content"]
         m = re.search(r"\{[\s\S]*\}", text)
@@ -464,6 +448,8 @@ def main():
     print(f"track {TRACK}")
     print(f"run {run_no} · {day} · model={MODEL if GH_TOKEN else 'none'} · engine {version}")
     print(f"subjects {len(TOPICS)} · inputs {len(inputs)} · seed {seed}")
+    if TRACK != "rules" and not GH_TOKEN:
+        print("::warning::no model provider configured (MODEL_URL + MODEL_TOKEN): this track runs on rules lines only")
 
     while time.time() < deadline:
         t0 = time.time()
@@ -652,7 +638,7 @@ def main():
     print("metrics:", json.dumps({k: v for k, v in run["metrics"].items() if k not in ("move_weights",)})[:900])
     run["ended"] = now()
     run["model_calls"] = calls
-    run["note"] = model_off_reason
+    run["note"] = model_off_reason or (None if GH_TOKEN or TRACK == "rules" else "no model provider configured")
     state["recent"] = turns[-RECENT_KEEP:]
     save(state, day_turns, day, final=True)
     print(f"done: {run['turns']} turns ({run['model_turns']} model, {run['local_turns']} local), {calls} calls")

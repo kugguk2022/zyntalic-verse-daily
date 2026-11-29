@@ -67,7 +67,7 @@ def run_once(tmp_path, monkeypatch, fake, inputs_file, track="free", extra_env=N
     env = {"DRY_RUN": "1", "TRACK": track, "TURN_SECONDS": "0", "RUN_MINUTES": "0.003",
            "OUT_DIR": str(tmp_path / "out"), "RUN_DATE": "2026-11-29", "INPUTS_FILE": str(inputs_file),
            "ENGINE_ZIP": str(ROOT / "space/site/verse/engine/zyntalic-zip.wasm"),
-           "GITHUB_TOKEN": "", "HF_TOKEN": "", **(extra_env or {})}
+           "MODEL_URL": "http://stub.invalid/v1/chat/completions", "MODEL_TOKEN": "stub", "JUDGE_SAMPLES": "0", "HF_TOKEN": "", **(extra_env or {})}
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     for m in ("verse_daily", "topics"):
