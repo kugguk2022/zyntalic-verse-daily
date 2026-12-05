@@ -2,11 +2,15 @@ name: Daily Verse run
 
 on:
   schedule:
-    - cron: "17 18 * * *"   # every day 18:17 UTC, about 2 hours
+    - cron: "17 18 * * *"
   workflow_dispatch:
     inputs:
+      preflight_only:
+        description: "Check configuration and archive access without generating"
+        type: boolean
+        default: true
       minutes:
-        description: "How long to run (minutes)"
+        description: "Generation duration in minutes (ignored for preflight only)"
         default: "120"
 
 permissions:
@@ -21,39 +25,44 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:          # four tracks run at the same time
-          - { track: free,     model: "meta/Meta-Llama-3.1-8B-Instruct", turn: "70" }
-          - { track: director, model: "microsoft/Phi-4",                 turn: "85" }
-          - { track: random,   model: "mistral-ai/Ministral-3B",         turn: "70" }
-          - { track: rules,    model: "",                                turn: "60" }
+        include:
+          - { track: free,     turn: "70" }
+          - { track: director, turn: "85" }
+          - { track: random,   turn: "70" }
+          - { track: rules,    turn: "60" }
     name: ${{ matrix.track }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    env:
+      TRACK: ${{ matrix.track }}
+      ARCHIVE_REPO: kugguk/zyntalic-verse-archive
+      MODEL_URL: ${{ vars.MODEL_URL }}
+      MODEL: ${{ vars[format('MODEL_{0}', matrix.track)] }}
+      JUDGE_MODEL: ${{ vars.JUDGE_MODEL }}
+      DRY_RUN: ${{ github.ref != 'refs/heads/main' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: Run the Verse
+      - name: Check archive and model configuration
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          # any OpenAI-compatible provider; GitHub Models was retired on 2026-07-30
-          MODEL_URL: ${{ vars.MODEL_URL }}
-          MODEL_TOKEN: ${{ secrets.MODEL_TOKEN }}
-          ARCHIVE_REPO: kugguk/zyntalic-verse-archive
-          TRACK: ${{ matrix.track }}
-          MODEL: ${{ vars[format('MODEL_{0}', matrix.track)] || matrix.model }}
-          JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'meta/Llama-3.3-70B-Instruct' }}
+          HF_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.HF_TOKEN || '' }}
+          MODEL_TOKEN: ${{ github.ref == 'refs/heads/main' && matrix.track != 'rules' && secrets.MODEL_TOKEN || '' }}
+        run: python runner/preflight.py
+      - name: Run the Verse
+        if: ${{ github.event_name == 'schedule' || !inputs.preflight_only }}
+        env:
+          HF_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.HF_TOKEN || '' }}
+          MODEL_TOKEN: ${{ github.ref == 'refs/heads/main' && matrix.track != 'rules' && secrets.MODEL_TOKEN || '' }}
           TURN_SECONDS: ${{ matrix.turn }}
           RUN_MINUTES: ${{ inputs.minutes || '120' }}
           ENGINE_ZIP: space/site/verse/engine/zyntalic-zip.wasm
           PYTHONUNBUFFERED: "1"
-          # only main writes to the archive; a run from dev or qa is a dry run kept as an artifact
-          DRY_RUN: ${{ github.ref_name != 'main' && '1' || '' }}
         run: python runner/verse_daily.py
       - name: Keep dry-run output
-        if: ${{ always() && github.ref_name != 'main' }}
+        if: ${{ always() && github.ref != 'refs/heads/main' && !inputs.preflight_only }}
         uses: actions/upload-artifact@v4
         with:
           name: verse-${{ matrix.track }}-${{ github.ref_name }}

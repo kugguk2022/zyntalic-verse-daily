@@ -20,7 +20,8 @@ Environment:
   RUN_MINUTES         default 120
   TURN_SECONDS        default 55
   ENGINE_ZIP          path to a local zyntalic-zip.wasm (else downloaded from the Space)
-  DRY_RUN=1           do not upload, write to ./out only
+  DRY_RUN=1           local state, bundled engine, no archive or inference requests
+  RUN_TURNS           fixed positive turn count for an offline dry run
   INPUTS_FILE         subjects we want covered, default inputs/topics.json
   ADHERE_RETRIES      model retries when a line misses its subject, default 1
   ADHERE_MIN_HITS     subject words a line must contain, default 1
@@ -30,15 +31,16 @@ Environment:
 from __future__ import annotations
 
 import datetime as dt
+import http.client
 import io
 import json
+import math
 import os
 import random
 import re
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -46,27 +48,34 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from topics import BRAND, FORMS, LINEAGES, MOVES, NOUNS, PERSONAS, TOPICS  # noqa: E402
+from archive_io import ArchiveError, open_archive  # noqa: E402
 import evolution as evo  # noqa: E402
 import adherence as adh  # noqa: E402
+from provider_check import safe_open, validate_endpoint  # noqa: E402
 
 ARCHIVE_REPO = os.environ.get("ARCHIVE_REPO", "kugguk/zyntalic-verse-archive")
 SPACE_BUNDLE = "https://huggingface.co/spaces/kugguk/zyntalic-verse/resolve/main/site/verse/engine/zyntalic-zip.wasm"
-MODEL = os.environ.get("MODEL") or "meta/Meta-Llama-3.1-8B-Instruct"
-MODEL_URL = os.environ.get("MODEL_URL") or ""
-GH_TOKEN = (os.environ.get("MODEL_TOKEN") or "") if MODEL_URL else ""   # token for the model provider
+DEFAULT_MODELS = {
+    "free": "meta/Meta-Llama-3.1-8B-Instruct",
+    "director": "microsoft/Phi-4",
+    "random": "mistral-ai/Ministral-3B",
+    "rules": "",
+}
+TRACK = os.environ.get("TRACK", "free")
+if TRACK not in DEFAULT_MODELS:
+    raise SystemExit("TRACK must be free, director, random or rules")
+MODEL = os.environ.get("MODEL") or os.environ.get(f"MODEL_{TRACK}") or DEFAULT_MODELS[TRACK]
+MODEL_URL = os.environ.get("MODEL_URL", "")
+DRY = os.environ.get("DRY_RUN") == "1"
+USE_PROVIDER = not DRY and TRACK != "rules" and validate_endpoint(MODEL_URL)
+MODEL_TOKEN = os.environ.get("MODEL_TOKEN", "") if USE_PROVIDER else ""
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
 MAX_CALLS = int(os.environ.get("MAX_MODEL_CALLS", "140"))
 RUN_MIN = float(os.environ.get("RUN_MINUTES", "120"))
 TURN_S = float(os.environ.get("TURN_SECONDS", "70"))
-DRY = os.environ.get("DRY_RUN") == "1"
-TRACK = os.environ.get("TRACK", "free")          # free | director | random | rules
-assert TRACK in ("free", "director", "random", "rules"), TRACK
-JUDGE_TOKEN = GH_TOKEN                                  # the judge scores every track, rules included
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL") or "meta/Llama-3.3-70B-Instruct"
 JUDGE_SAMPLES = int(os.environ.get("JUDGE_SAMPLES", "12"))
 COIN_EVERY = int(os.environ.get("COIN_EVERY", "18"))
-if TRACK == "rules":
-    GH_TOKEN = ""
 ROOT = Path(os.environ.get("OUT_DIR", "out"))      # mirrors the dataset root
 OUT = ROOT / "tracks" / TRACK
 INPUTS_FILE = Path(os.environ.get("INPUTS_FILE") or HERE.parent / "inputs" / "topics.json")
@@ -87,8 +96,8 @@ def load_engine():
     if not (target / "zyntalic").exists():
         target.mkdir(parents=True, exist_ok=True)
         local = os.environ.get("ENGINE_ZIP")
-        if local:
-            data = Path(local).read_bytes()
+        if local or DRY:
+            data = Path(local or HERE.parent / "space/site/verse/engine/zyntalic-zip.wasm").read_bytes()
         else:
             print("downloading engine from Claude's Space")
             data = urllib.request.urlopen(SPACE_BUNDLE, timeout=120).read()
@@ -126,34 +135,26 @@ def zy(translate_text, text: str, who: str) -> dict:
 
 # ---------------------------------------------------------------- archive
 
-def hf_api():
-    from huggingface_hub import HfApi  # imported lazily so DRY_RUN needs nothing
-    return HfApi(token=HF_TOKEN)
+def load_state(archive) -> dict:
+    if DRY:
+        local = OUT / "state.json"
+        if local.exists():
+            return json.loads(local.read_text())
+    elif archive is None:
+        raise ArchiveError("archive: generation requires a verified dataset")
+    elif archive.state is not None:
+        return archive.state
 
-
-def load_state() -> dict:
-    fresh = {
+    return {
         "version": 1, "created": now(), "updated": None, "runs": [], "total_turns": 0,
         "agents": {w: {"form": "crystal" if w == "ASCI" else "jelly", "agenda": "", "mood": 0.4,
                        "turns": 0, "forms": {}} for w in ("ASCI", "ASCI2")},
         "space": {"palette": BRAND, "atmosphere": "kugguk signal", "morph": "fluid", "by": "brand default"},
         "spaces": [], "memory": "", "topics": {}, "recent": [],
     }
-    local = OUT / "state.json"
-    if local.exists():
-        return json.loads(local.read_text())
-    if DRY or not HF_TOKEN:
-        return fresh
-    try:
-        from huggingface_hub import hf_hub_download
-        p = hf_hub_download(ARCHIVE_REPO, f"tracks/{TRACK}/state.json", repo_type="dataset", token=HF_TOKEN)
-        return json.loads(Path(p).read_text())
-    except Exception as e:  # first run, or dataset missing
-        print("no previous state:", e)
-        return fresh
 
 
-def save(state: dict, day_turns: list, day: str, final: bool):
+def save(state: dict, day_turns: list, day: str, final: bool, *, archive):
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "days").mkdir(exist_ok=True)
     fname = state["runs"][-1]["file"]
@@ -164,17 +165,11 @@ def save(state: dict, day_turns: list, day: str, final: bool):
             f.write(json.dumps(t, ensure_ascii=False) + "\n")
     index = {"runs": state["runs"], "updated": state["updated"], "total_turns": state["total_turns"]}
     (OUT / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1))
-    if DRY or not HF_TOKEN:
-        return
-    api = hf_api()
-    api.create_repo(ARCHIVE_REPO, repo_type="dataset", exist_ok=True)
-    readme = ROOT / "README.md"
-    if not readme.exists():
-        readme.write_text(DATASET_README)
-    pre = f"tracks/{TRACK}/"
-    api.upload_folder(folder_path=str(ROOT), repo_id=ARCHIVE_REPO, repo_type="dataset",
-                      allow_patterns=["README.md", pre + "state.json", pre + "index.json", pre + fname],
-                      commit_message=f"{TRACK} run {day}" + (" (final)" if final else " (checkpoint)"))
+    if not DRY:
+        if archive is None:
+            raise ArchiveError("archive: generation requires a verified dataset")
+        message = f"{TRACK} run {day}" + (" (final)" if final else " (checkpoint)")
+        archive.publish(OUT, fname, message, DATASET_README)
 
 # ---------------------------------------------------------------- model
 
@@ -189,81 +184,59 @@ judge_off = None
 
 def ask_judge(prompt: str) -> dict | None:
     global judge_calls, judge_off
-    if judge_off or not JUDGE_TOKEN or judge_calls >= JUDGE_SAMPLES + 2:
+    if judge_off or not MODEL_TOKEN or judge_calls >= JUDGE_SAMPLES + 2:
         return None
     judge_calls += 1
-    r, err = _post(prompt, JUDGE_MODEL, JUDGE_TOKEN, 0.0)
+    r, err = _post(prompt, JUDGE_MODEL, MODEL_TOKEN, 0.0)
     if err:
-        judge_off = err
+        judge_off = f"judge unavailable ({err})"
+        print("::warning::" + judge_off)
     return r
 
 
-diag_left = 3
-API_HEADERS = {"Content-Type": "application/json", "Accept": "application/json"}
-
-
-def _read_json(r) -> dict:
-    """Parse a model reply; when it is not JSON, log what actually came back (first few times)."""
-    global diag_left
-    raw = r.read()
-    try:
-        return json.loads(raw)
-    except ValueError:
-        if diag_left > 0:
-            diag_left -= 1
-            print(f"non-JSON model reply from {r.geturl().split('?')[0]}: HTTP {r.status} type={r.headers.get('Content-Type')} "
-                  f"encoding={r.headers.get('Content-Encoding')} bytes={len(raw)} body={raw[:240]!r}")
-        raise
-
-
 def _post(prompt: str, model: str, token: str, temperature: float):
-    body = json.dumps({"model": model, "temperature": temperature, "max_tokens": 200,
+    body = json.dumps({"model": model, "temperature": temperature, "max_tokens": 200 if temperature == 0 else 350,
                        "messages": [{"role": "system", "content": "Reply with one JSON object only."},
                                     {"role": "user", "content": prompt}]}).encode()
-    req = urllib.request.Request(MODEL_URL, data=body, method="POST",
-                                 headers={"Authorization": f"Bearer {token}", **API_HEADERS})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            text = _read_json(r)["choices"][0]["message"]["content"]
-        m = re.search(r"\{[\s\S]*\}", text)
-        return (json.loads(m.group(0)) if m else None), None
-    except urllib.error.HTTPError as e:
-        return None, (f"judge unavailable (HTTP {e.code})" if e.code in (401, 403, 429) else None)
-    except Exception as e:
-        print("judge call failed:", e)
-        return None, None
+        req = urllib.request.Request(MODEL_URL, data=body, method="POST",
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                                              "Accept": "application/json"})
+        with safe_open(req, timeout=60) as response:
+            content = json.load(response)["choices"][0]["message"]["content"]
+        match = re.search(r"\{[\s\S]*\}", content)
+        if match:
+            reply = json.loads(match.group())
+            if isinstance(reply, dict):
+                return reply, None
+        return None, "invalid chat response"
+    except urllib.error.HTTPError as error:
+        error.close()
+        return None, f"HTTP {error.code}"
+    except (http.client.HTTPException, OSError, EOFError):
+        return None, "connection unavailable"
+    except (ValueError, KeyError, TypeError, IndexError):
+        return None, "invalid chat response"
 
 
 def ask_model(prompt: str) -> dict | None:
     global calls, fails, model_off_reason
-    if model_off_reason or not GH_TOKEN or calls >= MAX_CALLS:
-        if calls >= MAX_CALLS and not model_off_reason:
-            model_off_reason = "daily model budget used"
+    if not MODEL_TOKEN or model_off_reason:
         return None
-    body = json.dumps({"model": MODEL, "temperature": 0.8, "max_tokens": 350,
-                       "messages": [{"role": "system", "content": "Reply with one JSON object only."},
-                                    {"role": "user", "content": prompt}]}).encode()
-    req = urllib.request.Request(MODEL_URL, data=body, method="POST",
-                                 headers={"Authorization": f"Bearer {GH_TOKEN}", **API_HEADERS})
+    if calls >= MAX_CALLS:
+        model_off_reason = "daily model budget used"
+        return None
     calls += 1
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            data = _read_json(r)
-        text = data["choices"][0]["message"]["content"]
-        m = re.search(r"\{[\s\S]*\}", text)
-        fails = 0
-        return json.loads(m.group(0)) if m else None
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403, 429):
-            model_off_reason = f"model unavailable (HTTP {e.code})"
-            print(model_off_reason)
-        return None
-    except Exception as e:
+    reply, error = _post(prompt, MODEL, MODEL_TOKEN, 0.8)
+    if error:
         fails += 1
-        print("model call failed:", e)
-        if fails >= 4:
-            model_off_reason = "model unreachable"
-        return None
+        if error in ("HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 429") or fails >= 4:
+            model_off_reason = f"model unavailable ({error})"
+            print("::warning::" + model_off_reason)
+    else:
+        fails = 0
+    return reply
+
 
 # ---------------------------------------------------------------- dialogue
 
@@ -399,13 +372,15 @@ def now() -> str:
 
 
 def main():
-    if not DRY and not HF_TOKEN:
-        # without the token nothing is saved and every run restarts from zero: say so loudly
-        print("::error::HF_TOKEN secret is missing, so this run could not be saved. "
-              "Add it under Settings > Secrets and variables > Actions (see README, One-time setup).")
-        sys.exit(1)
+    # A turn bound is for reproducible offline checks. The schedule keeps its time window.
+    turn_limit = int(os.environ["RUN_TURNS"]) if DRY and "RUN_TURNS" in os.environ else None
+    if turn_limit is not None and turn_limit < 1:
+        raise SystemExit("RUN_TURNS must be positive")
+    if not math.isfinite(RUN_MIN) or RUN_MIN <= 0 or not math.isfinite(TURN_S) or TURN_S < 0:
+        raise SystemExit("RUN_MINUTES must be positive and TURN_SECONDS must be nonnegative and finite")
+    archive = None if DRY else open_archive(ARCHIVE_REPO, TRACK, HF_TOKEN)
+    state = load_state(archive)
     translate_text, version = load_engine()
-    state = load_state()
     state_ref[0] = state
     base_cache: dict = {}
 
@@ -416,8 +391,10 @@ def main():
         return base_cache[k]
     day = os.environ.get("RUN_DATE") or dt.date.today().isoformat()
     run_no = len(state["runs"]) + 1
-    run = {"track": TRACK, "run": run_no, "date": day, "started": now(), "model": MODEL if GH_TOKEN else None,
+    run = {"track": TRACK, "run": run_no, "date": day, "started": now(), "model": MODEL if MODEL_TOKEN else None,
            "file": f"days/{day}-run{run_no:04d}.jsonl", "turns": 0, "model_turns": 0, "local_turns": 0, "topics": {}, "councils": 0, "engine": version}
+    if archive is not None:
+        archive.check_new_day(run["file"])
     state["runs"].append(run)
     turns: list = list(state.get("recent", []))[-10:]   # continuity with the last run
     day_turns: list = []
@@ -446,12 +423,12 @@ def main():
     beat_age = 99
     run["obeyed"] = run["defied"] = 0
     print(f"track {TRACK}")
-    print(f"run {run_no} · {day} · model={MODEL if GH_TOKEN else 'none'} · engine {version}")
+    print(f"run {run_no} · {day} · model={MODEL if MODEL_TOKEN else 'none'} · engine {version}")
     print(f"subjects {len(TOPICS)} · inputs {len(inputs)} · seed {seed}")
-    if TRACK != "rules" and not GH_TOKEN:
-        print("::warning::no model provider configured (MODEL_URL + MODEL_TOKEN): this track runs on rules lines only")
+    if TRACK != "rules" and not MODEL_TOKEN:
+        print("::warning::dialogue inference disabled or unconfigured; generating local rules lines")
 
-    while time.time() < deadline:
+    while (len(day_turns) < turn_limit if turn_limit is not None else time.time() < deadline):
         t0 = time.time()
         if on_topic >= seg:
             topic = sched.next(topic)
@@ -535,7 +512,7 @@ def main():
         print(f'{T["i"]:>5} {who:5} [{source[:5]}] {topic}: {c["line"]}')
 
         if len(day_turns) % COIN_EVERY == 0:
-            for concept in evo.candidates(state, turns, 1, None if GH_TOKEN and not model_off_reason else NOUNS):
+            for concept in evo.candidates(state, turns, 1, None if MODEL_TOKEN and not model_off_reason else NOUNS):
                 other = "ASCI2" if who == "ASCI" else "ASCI"
                 bases = {w: base_of(concept, w) for w in ("ASCI", "ASCI2")}
                 pr = ask_model(evo.coin_prompt(who, concept, bases, state)) or {}
@@ -590,7 +567,7 @@ def main():
 
         state["recent"] = turns[-RECENT_KEEP:]
         if time.time() - last_ckpt > 20 * 60:
-            save(state, day_turns, day, final=False)
+            save(state, day_turns, day, final=False, archive=archive)
             last_ckpt = time.time()
         who = "ASCI2" if who == "ASCI" else "ASCI"
         time.sleep(max(0.0, TURN_S - (time.time() - t0)))
@@ -638,9 +615,20 @@ def main():
     print("metrics:", json.dumps({k: v for k, v in run["metrics"].items() if k not in ("move_weights",)})[:900])
     run["ended"] = now()
     run["model_calls"] = calls
-    run["note"] = model_off_reason or (None if GH_TOKEN or TRACK == "rules" else "no model provider configured")
+    run["judge_calls"] = judge_calls
+    run["judge_note"] = judge_off
+    run["note"] = model_off_reason
+    if TRACK == "rules":
+        run["generation"] = "rules"
+    elif run["model_turns"] == 0:
+        run["generation"] = "rules-fallback"
+        if not run["note"]:
+            run["note"] = "no accepted model lines" if MODEL_TOKEN else "inference disabled or unconfigured"
+        print(f"::warning::{TRACK} used rules for every turn ({run['note']})")
+    else:
+        run["generation"] = "mixed" if run["local_turns"] else "model"
     state["recent"] = turns[-RECENT_KEEP:]
-    save(state, day_turns, day, final=True)
+    save(state, day_turns, day, final=True, archive=archive)
     print(f"done: {run['turns']} turns ({run['model_turns']} model, {run['local_turns']} local), {calls} calls")
 
     # ---- regression check, after the save so a red job never loses the day's evolution
@@ -677,4 +665,7 @@ Each turn records `source`: either the open model that wrote the English line or
 """
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ArchiveError as error:
+        sys.exit(f"::error::{error}")
