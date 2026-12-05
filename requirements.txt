@@ -1,1 +1,1 @@
-huggingface_hub>=0.25
+huggingface_hub>=1.26.1

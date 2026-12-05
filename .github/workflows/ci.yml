@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [dev, qa, main]
-    paths: ["runner/**", "inputs/**", "tests/**", "requirements.txt", ".github/workflows/ci.yml"]
+    paths: ["runner/**", "inputs/**", "tests/**", "requirements.txt", ".github/workflows/ci.yml", ".github/workflows/daily-verse.yml"]
 
 permissions:
   contents: read
@@ -20,13 +20,5 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - name: Inputs file is valid
         run: python -c "import json; d=json.load(open('inputs/topics.json')); assert isinstance(d.get('topics'), list)"
-      - name: Tests (inputs, scheduler, gate, regression)
+      - name: Tests and offline four-track smoke
         run: python -m pytest -q tests
-      - name: Smoke run, rules track
-        env:
-          TRACK: rules
-          DRY_RUN: "1"
-          RUN_MINUTES: "0.05"
-          TURN_SECONDS: "0"
-          ENGINE_ZIP: space/site/verse/engine/zyntalic-zip.wasm
-        run: python runner/verse_daily.py | tail -3
