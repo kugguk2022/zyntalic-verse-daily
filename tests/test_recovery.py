@@ -63,12 +63,7 @@ def configure(monkeypatch, tmp_path, track):
     return importlib.reload(importlib.import_module("verse_daily"))
 
 
-@pytest.mark.parametrize("track,unavailable", [("free", False), ("director", False), ("random", False),
-                                              ("free", True), ("rules", False)])
-def test_generation_evidence(track, unavailable, tmp_path, monkeypatch):
-    verse = configure(monkeypatch, tmp_path, track)
-    archive = Mock(state=None)
-    monkeypatch.setattr(verse, "open_archive", lambda *args: archive)
+def use_three_turn_clock(verse, monkeypatch):
     clock = Mock()
     clock.time.return_value = 0.0
     def advance(seconds):
@@ -76,6 +71,15 @@ def test_generation_evidence(track, unavailable, tmp_path, monkeypatch):
     clock.sleep.side_effect = advance
     clock.perf_counter.return_value = 0.0
     monkeypatch.setattr(verse, "time", clock)
+
+
+@pytest.mark.parametrize("track,unavailable", [("free", False), ("director", False), ("random", False),
+                                              ("free", True), ("rules", False)])
+def test_generation_evidence(track, unavailable, tmp_path, monkeypatch):
+    verse = configure(monkeypatch, tmp_path, track)
+    archive = Mock(state=None)
+    monkeypatch.setattr(verse, "open_archive", lambda *args: archive)
+    use_three_turn_clock(verse, monkeypatch)
 
     requests = []
     def fixture(request, timeout):
@@ -132,3 +136,65 @@ def test_read_only_preflight(track, tmp_path, monkeypatch, capsys):
     assert "1 previous run" in logs
     assert catalogue.call_count == (0 if track == "rules" else 1)
     assert not archive.method_calls and not (tmp_path / "tracks").exists()
+
+
+@pytest.mark.parametrize("track,score", [
+    ("free", 5), ("free", 1), ("director", 5), ("director", 1),
+    ("random", 5), ("random", 1), ("rules", None),
+])
+def test_reward_feedback_survives_restart(track, score, tmp_path, monkeypatch):
+    state_file = None
+    previous_weight = 1.0
+
+    monkeypatch.setenv("MODEL", "fixture-dialogue")
+    monkeypatch.setenv("JUDGE_MODEL", "fixture-judge")
+    for day in (1, 2):
+        folder = tmp_path / str(day)
+        verse = configure(monkeypatch, folder, track)
+        monkeypatch.setenv("RUN_DATE", f"2026-12-0{day}")
+        monkeypatch.setattr(verse, "JUDGE_SAMPLES", 2)
+        use_three_turn_clock(verse, monkeypatch)
+        prior = json.loads(state_file.read_text()) if state_file else None
+        history = list(prior["runs"]) if prior else []
+        archive = Mock(state=prior)
+        monkeypatch.setattr(verse, "open_archive", lambda *args: archive)
+        prompts = []
+
+        def respond(request, timeout):
+            assert track != "rules", "control track called inference"
+            body = json.loads(request.data)
+            prompt = body["messages"][-1]["content"]
+            if body["model"] == verse.JUDGE_MODEL:
+                reply = {"coherence": score, "engagement": score, "adherence": score}
+            elif "You direct a live debate" in prompt:
+                reply = {"beat": "stay on subject", "ASCI": "respond", "ASCI2": "respond"}
+            else:
+                subject = prompt.split("Current subject: ")[1].split(".\n")[0]
+                reply = {"line": f"Why does {subject} matter?", "move": "concede"}
+                prompts.append(prompt)
+            content = {"choices": [{"message": {"content": json.dumps(reply)}}]}
+            return io.BytesIO(json.dumps(content).encode())
+
+        monkeypatch.setattr(verse, "safe_open", respond)
+        verse.main()
+        archive.publish.assert_called_once()
+        state_file = folder / "tracks" / track / "state.json"
+        state = json.loads(state_file.read_text())
+        run = state["runs"][-1]
+        assert state["runs"][:-1] == history
+        assert run["run"] == day and state["total_turns"] == 3 * day
+        weights = [state["agents"][agent]["move_weights"]["concede"] for agent in ("ASCI", "ASCI2")]
+        assert weights[0] == weights[1]
+        if track == "rules":
+            assert not prompts and weights == [1, 1]
+            assert run["model_turns"] == run["judge_calls"] == run["metrics"]["judged"] == 0
+        else:
+            assert run["metrics"]["judged"] == 2 and run["model_turns"] == len(prompts) == 3
+            if score == 5:
+                assert weights[0] > previous_weight
+            else:
+                assert weights[0] < previous_weight
+            assert all(("Learned from earlier days" in prompt) == (day == 2) for prompt in prompts)
+            if day == 2:
+                assert all(("strongest moves are concede" in prompt) == (score == 5) for prompt in prompts)
+        previous_weight = weights[0]
