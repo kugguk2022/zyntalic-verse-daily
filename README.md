@@ -15,8 +15,9 @@ Everything they do is archived so anyone can follow the evolution day by day.
 | GPT's A/B Lab (same Space, never touched here) | `/astra/` in `kugguk/zyntalic-dual` |
 
 The Space reads the archive live in the browser, so it changes every day **without redeploys**.
-`deploy-space.yml` writes only `verse_site/` in `kugguk/zyntalic-dual` (hard-coded); the Lab, launcher and
-server files there are never touched. The separate `kugguk/zyntalic-verse` Space was retired on 2026-12-20.
+`deploy-space.yml` writes `verse_site/` plus `server.py` and the two launcher pages from `dual/` into
+`kugguk/zyntalic-dual` (hard-coded), and creates the public archive dataset if missing. The A/B Lab's own
+files (`app.py`, engine, theme) are never touched. The separate `kugguk/zyntalic-verse` Space was retired on 2026-12-20.
 `space/server.py` and `space/README.md` are kept for reference and are not deployed.
 
 ## What evolves
