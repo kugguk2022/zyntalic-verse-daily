@@ -214,3 +214,11 @@ def test_hf_inference_defaults_use_hf_token(tmp_path):
     out = subprocess.run([sys.executable, "-c", "import verse_daily as v; print(repr(v.MODEL_TOKEN))"],
                          cwd=tmp_path, env=env, text=True, capture_output=True, check=True).stdout.strip()
     assert out == "''"
+
+
+def test_preflight_reports_invalid_url_not_missing_token(tmp_path):
+    env = {"PATH": os.defpath, "TRACK": "free", "HF_TOKEN": "hf_test", "MODEL_TOKEN": "secret",
+           "MODEL_URL": "http://provider.example/v1/chat/completions"}
+    out = subprocess.run([sys.executable, str(RUNNER / "preflight.py")], cwd=tmp_path, env=env,
+                         text=True, capture_output=True).stdout
+    assert "invalid MODEL_URL" in out and "missing MODEL_TOKEN" not in out

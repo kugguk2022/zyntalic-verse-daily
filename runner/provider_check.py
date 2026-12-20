@@ -46,11 +46,12 @@ def safe_open(request: urllib.request.Request, timeout: float = 60):
 def check_provider(url: str, token: str, model: str, judge_model: str) -> list[str]:
     """Report catalogue evidence without sending a completion or logging configuration values."""
     warning = "::warning::provider: "
+    # a bad endpoint clears the effective token upstream, so report the endpoint first
+    if url.strip() and not validate_endpoint(url):
+        return [warning + "invalid MODEL_URL for a protected catalogue request. Model IDs are unverified."]
     missing = [key for key, value in (("MODEL_URL", url), ("MODEL_TOKEN", token)) if not value.strip()]
     if missing:
         return [warning + "missing " + ", ".join(missing) + ". Inference is unavailable."]
-    if not validate_endpoint(url):
-        return [warning + "invalid MODEL_URL for a protected catalogue request. Model IDs are unverified."]
     endpoint = urllib.parse.urlsplit(url)
     path = endpoint.path.rstrip("/")
     if endpoint.query or not path.endswith("/chat/completions"):
