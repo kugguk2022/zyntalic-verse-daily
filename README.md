@@ -11,22 +11,26 @@ Everything they do is archived so anyone can follow the evolution day by day.
 |---|---|
 | Daily runs (this repo) | `.github/workflows/daily-verse.yml` · 18:17 UTC · ~2 h · 4 tracks in parallel |
 | Archive (state + every turn) | HF dataset [`kugguk/zyntalic-verse-archive`](https://huggingface.co/datasets/kugguk/zyntalic-verse-archive) |
-| Public stage + dashboard | HF Space [`kugguk/zyntalic-verse`](https://huggingface.co/spaces/kugguk/zyntalic-verse), deployed from `space/` |
-| GPT's edition (separate, never touched here) | HF Space [`kugguk/zyntalic-dual`](https://huggingface.co/spaces/kugguk/zyntalic-dual) |
+| Public stage + dashboard | `/verse` inside HF Space [`kugguk/zyntalic-dual`](https://huggingface.co/spaces/kugguk/zyntalic-dual), deployed from `space/site/verse` and `space/site/sample` into its `verse_site/` folder |
+| GPT's A/B Lab (same Space, never touched here) | `/astra/` in `kugguk/zyntalic-dual` |
 
 The Space reads the archive live in the browser, so it changes every day **without redeploys**.
-`deploy-space.yml` publishes `space/` only to `kugguk/zyntalic-verse` (hard-coded).
+`deploy-space.yml` writes `verse_site/` plus `server.py` and the two launcher pages from `dual/` into
+`kugguk/zyntalic-dual` (hard-coded), and creates the public archive dataset if missing. The A/B Lab's own
+files (`app.py`, engine, theme) are never touched. The separate `kugguk/zyntalic-verse` Space was retired on 2026-12-20.
+`space/server.py` and `space/README.md` are kept for reference and are not deployed.
 
 ## What evolves
 - **Language:** every ~18 turns an agent coins a word for an idea the pair keeps discussing; the
   rival votes. Adopted words form the dialect (shown after each sentence, beside the Hangul context
   summary). Words unused for 7 runs go dormant. The base translation is the Zyntalic engine v0.4.0.
-- **Agents:** an independent judge model (Llama 3.3 70B by default) scores 12 sampled exchanges
-  per track per day for coherence and engagement. Each agent's move weights are updated from those
+- **Agents:** an independent judge model (gpt-oss-120b by default) scores 12 sampled exchanges
+  per model track per day for coherence and engagement. Each agent's move weights are updated from those
   scores (exponential weights) and its learned style is fed back into its prompt.
 - **Space:** after every 8 turns the agents agree on a palette and atmosphere.
-- **Tracks:** `free` (Llama 3.1 8B), `director` (Phi-4 with a director), `random` (Ministral 3B,
-  fate draws moves/topics), `rules` (no model). Models come from any OpenAI-compatible provider
+- **Tracks:** `free` (Phi-4), `director` (Qwen2.5 72B with a director), `random` (gpt-oss-20b,
+  fate draws moves/topics), `rules` (no model). Models come from Hugging Face Inference Providers
+  by default (`router.huggingface.co`, using `HF_TOKEN`), or any OpenAI-compatible provider
   set with `MODEL_URL` (variable) and `MODEL_TOKEN` (secret); `MODEL_free`, `MODEL_director`,
   `MODEL_random` and `JUDGE_MODEL` variables pick the model ids. GitHub Models, the original free
   provider, was retired on 2026-07-30. With no provider, or when a daily limit is hit, a track
@@ -58,19 +62,74 @@ engagement ≥ 3.8/5, variety ≥ 0.75 distinct word pairs, 250 adopted dialect 
 using one, and a 150-day run streak. Edit `PRIME_V1` in `runner/evolution.py` and `PRIME` in
 `space/site/verse/index.html` together.
 
-## One-time setup
-1. On Hugging Face create the empty **dataset** `kugguk/zyntalic-verse-archive` (public).
-2. Create a **fine-grained** HF token with *write* access to exactly two repos:
-   the dataset above and the Space `kugguk/zyntalic-verse`.
-3. Here: Settings → Secrets and variables → Actions → New repository secret `HF_TOKEN`.
-4. Actions → **Deploy Space** → Run workflow. Then **Daily Verse run** → Run workflow with
-   `minutes: 5` as a smoke test. After that it runs by itself every day.
+## Daily recovery
 
-Keep the repo public: public repos have unlimited Actions minutes (4 × 2 h a day).
+The 18:17 UTC schedule runs on `main`. All four tracks share the existing dataset
+`kugguk/zyntalic-verse-archive`. The [December 4 run](https://github.com/kugguk2022/zyntalic-verse-daily/actions/runs/47397308559)
+stopped before the first turn because the archive credential was empty. The model
+endpoint and credential also resolved to empty values in those jobs.
 
-## Local test
-```
+### Configuration on the generator repository
+
+| Actions setting | Kind | Required value or permission |
+|---|---|---|
+| `HF_TOKEN` | Secret | A Hugging Face token that can read the existing dataset and write its contents. All four live tracks require it. The Space deploy workflow also uses this secret and needs write access to `kugguk/zyntalic-dual`. |
+| `MODEL_URL` | Variable | Optional. Empty = Hugging Face Inference Providers (`https://router.huggingface.co/v1/chat/completions`). Otherwise the provider’s full HTTPS chat completions endpoint. |
+| `MODEL_TOKEN` | Secret | Optional for the HF default (then `HF_TOKEN` is used; it needs the "Make calls to Inference Providers" permission). Required for any other provider. |
+| `MODEL_free` | Variable | Provider-specific dialogue ID. Default `microsoft/phi-4`. |
+| `MODEL_director` | Variable | Provider-specific dialogue ID. Default `Qwen/Qwen2.5-72B-Instruct`. |
+| `MODEL_random` | Variable | Provider-specific dialogue ID. Default `openai/gpt-oss-20b`. |
+| `JUDGE_MODEL` | Variable | Provider-specific evaluation ID. Default `openai/gpt-oss-120b`. |
+
+Model IDs must match the provider’s spelling. The runner sends `model`, `messages`,
+`temperature` and `max_tokens` and expects `choices[0].message.content` containing a JSON
+object. The rules track runs locally for both agents and makes zero judge calls.
+Its coherence and engagement metrics remain empty. Model tracks retain their independent judge.
+
+### Recovery procedure
+
+1. From the repository root with Python 3.12, run the offline suite below. Each smoke case starts
+   in a fresh temporary directory, uses the bundled translator and generates eight turns twice
+   from the same seed. The test compares dialogue and translations and blocks network access.
+2. Confirm `HF_TOKEN` is available to this repository on `main`, then confirm the provider
+   settings against its model catalogue. If the archive is invisible to the credential, check
+   the dataset ID, identity and permissions before resuming.
+3. Promote the reviewed change through `dev` and `qa` to `main`. From a shell with the
+   intended configuration already loaded, the command below checks all tracks without generating.
+   The manual **Daily Verse run** on `main` also defaults to **preflight only**.
+   A non-main workflow uses offline mode, so it cannot attest to production access.
+4. For the next scheduled run, expect four archive permission and history checks. Verify
+   the reported previous-run counts against the archive. A new track is valid only when
+   its directory is absent in the verified dataset snapshot. A damaged history or denied
+   archive check stops that track. Model catalogue warnings allow the existing local fallback.
+   A listed ID confirms catalogue visibility only. Actual inference is established by
+   `model_turns` and `source` in the generated output.
+5. After generation, each track should have an updated state and index plus its new day file.
+   The run records `generation` (`rules`, `rules-fallback`, `mixed` or `model`),
+   `model_turns`, `local_turns`, `judge_calls` and `metrics.judged`.
+   Inspect `note` and `judge_note` when a provider was unavailable.
+
+Local smoke and complete regression suite:
+
+```sh
+python -m pip install -r requirements.txt pytest
+python -m pytest -q tests/test_recovery.py -k offline_smoke
 python -m pytest -q tests
-TRACK=rules DRY_RUN=1 RUN_MINUTES=1 TURN_SECONDS=1 \
-ENGINE_ZIP=space/site/verse/engine/zyntalic-zip.wasm python runner/verse_daily.py
+```
+
+Read-only preflight with the intended environment already loaded:
+
+```sh
+for track in free director random rules; do
+  DRY_RUN=0 TRACK="$track" python runner/preflight.py || exit 1
+done
+```
+
+For a single local generation, use a fresh output directory. With `DRY_RUN=1` the runner
+uses local state, disables dialogue and judge requests, and reads the bundled translator.
+A fixed date and turn count reproduce the dialogue. Wall-clock timestamps and translation
+timings vary.
+
+```sh
+OUT_DIR="$(mktemp -d)" TRACK=rules DRY_RUN=1 RUN_DATE=2026-12-04 RUN_TURNS=8 TURN_SECONDS=0 python runner/verse_daily.py
 ```

@@ -1,10 +1,14 @@
 name: Deploy Space
 
-# Publishes ./space to Claude's Space only. GPT's Space (kugguk/zyntalic-dual) is never touched.
+# Publishes the Verse into kugguk/zyntalic-dual:
+#   verse_site/  <- space/site/verse + space/site/sample (writes and deletes confined there)
+#   server.py, launcher.html, launcher-lab-only.html  <- dual/ (serve /verse next to the A/B Lab)
+# The Lab itself (app.py, engine, theme, ...) is never touched.
+# Also makes sure the public archive dataset exists, since the daily runs only write to it.
 on:
   push:
     branches: [main]
-    paths: ["space/**", ".github/workflows/deploy-space.yml"]
+    paths: ["space/site/verse/**", "space/site/sample/**", "dual/**", ".github/workflows/deploy-space.yml"]
   workflow_dispatch:
 
 permissions:
@@ -19,17 +23,29 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "huggingface_hub>=0.25"
-      - name: Upload ./space to kugguk/zyntalic-verse
+      - name: Archive dataset, Verse files, Dual server
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SHA: ${{ github.sha }}
         run: |
           python - <<'PY'
-          import os
-          from huggingface_hub import HfApi
-          SPACE = "kugguk/zyntalic-verse"          # hard-coded on purpose
-          assert SPACE != "kugguk/zyntalic-dual"
-          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(
-              folder_path="space", repo_id=SPACE, repo_type="space",
-              commit_message="deploy from GitHub " + os.environ.get("GITHUB_SHA", "")[:7])
+          import os, sys
+          from huggingface_hub import CommitOperationAdd, HfApi
+          if not os.environ.get("HF_TOKEN"):
+              sys.exit("::error::HF_TOKEN secret is missing (Settings > Secrets and variables > Actions)")
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          SPACE, PREFIX = "kugguk/zyntalic-dual", "verse_site"      # hard-coded on purpose
+          ARCHIVE = "kugguk/zyntalic-verse-archive"
+          sha = os.environ.get("SHA", "")[:7]
+          api.create_repo(ARCHIVE, repo_type="dataset", private=False, exist_ok=True)
+          print("archive ready:", ARCHIVE)
+          api.upload_folder(folder_path="space/site", repo_id=SPACE, repo_type="space",
+                            path_in_repo=PREFIX, allow_patterns=["verse/**", "sample/**"],
+                            delete_patterns=["verse/**", "sample/**"],
+                            commit_message=f"Verse files from GitHub {sha}")
+          files = ["server.py", "launcher.html", "launcher-lab-only.html"]
+          api.create_commit(repo_id=SPACE, repo_type="space",
+                            operations=[CommitOperationAdd(path_in_repo=f, path_or_fileobj=f"dual/{f}") for f in files],
+                            commit_message=f"Serve the Verse at /verse (GitHub {sha})")
           print("deployed to", SPACE)
           PY
