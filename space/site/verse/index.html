@@ -600,7 +600,6 @@ Plan the NEXT beat (about 4 lines). Reply with ONLY JSON:
 function clean(r,who,turnMode=mode){
   const o={};
   o.line=String(r.line||r.text||"").replace(/^["'“”]+|["'“”]+$/g,"").trim().slice(0,220)||"…";
-  o.atmos=cleanAtmos(r.scene,o);
   o.topic=String(r.topic||"").trim().toLowerCase().slice(0,40)||"(untitled)";
   const mv=String(r.move||"").toLowerCase().trim(); o.move=MOVES.includes(mv)?mv:(MOVES.find(m=>mv.includes(m))||"other");
   let it=Number(r.intensity); if(!isFinite(it))it=.5; o.intensity=Math.max(0,Math.min(1,it));
@@ -611,6 +610,7 @@ function clean(r,who,turnMode=mode){
   const pv=String(r.private||"none").toLowerCase();o.priv=pv==="full"?"full":pv==="partial"?"partial":null;
   o.redact=Array.isArray(r.redact)?r.redact.map(s=>String(s).trim()).filter(s=>s&&o.line.toLowerCase().includes(s.toLowerCase())).slice(0,6):[];
   if(o.priv==="partial"&&!o.redact.length)o.priv=null;
+  o.atmos=cleanAtmos(r.scene,o);   // after topic and intensity, so rule-based replies vary too
   o.followups=Array.isArray(r.followups)?r.followups.map(x=>String(x).replace(/^["'“”]+|["'“”]+$/g,"").trim()).filter(x=>x&&x.length<80).slice(0,3):[];
   return o;
 }
@@ -930,7 +930,7 @@ function cleanAtmos(sc,o){sc=sc&&typeof sc==="object"?sc:{};
   if(!WEATHERS.includes(w)){const it=o.intensity??.5,h=hashStr(o.topic||"");w=it>.78?"storm":it>.6?"embers":["clear","fog","rain","snow","aurora","clear"][h%6];}
   if(!LIGHTS.includes(l))l=LIGHTS[hashStr((o.topic||"")+"·l")%4];
   if(!isFinite(e))e=o.intensity??.4;return{weather:w,light:l,energy:Math.max(0,Math.min(1,e))};}
-function setAtmos(a){if(!a)return;if(a.weather!==ATM.weather){ATM.prev=ATM.weather;ATM.weather=a.weather;ATM.k=0;if(a.weather==="storm")ATM.flash=1;}
+function setAtmos(a){if(!a)return;if(a.weather!==ATM.weather){ATM.prev=ATM.weather;ATM.weather=a.weather;ATM.k=0;if(a.weather==="storm"&&!RM)ATM.flash=1;}
   if(a.light!==ATM.light){ATM.prevLight=ATM.light;ATM.light=a.light;ATM.lk=0;}ATM.tE=a.energy;
   const el=$("#atmo");if(el){el.textContent=`${a.light} · ${a.weather}`;el.classList.add("show");clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove("show"),3800);}}
 function ripple(){ATM.ripples.push({t:0});ATM.tE=Math.min(1,ATM.tE+.25);}
@@ -988,8 +988,8 @@ function updateEvo(){const el=$("#evo");if(!el)return;const tr=Object.keys(track
   const runs=tr.flatMap(t=>(tracks[t].runs||[]));const days=new Set(runs.map(r=>r.date)).size;
   const words=tr.reduce((n,t)=>n+Object.values(tracks[t].lexicon||{}).filter(x=>x.status==="adopted").length,0);
   const lastDate=runs.map(r=>r.date).sort().slice(-1)[0];
-  const here=session.turns.length,mine=session.turns.filter(t=>t.who!=="VISITOR"&&String(t.source||"").startsWith("model:")).length;
-  const live=!llmBlocked&&LIVE_MODEL;
+  const here=session.turns.length,mine=session.turns.filter(t=>t.who!=="VISITOR"&&t.mode!=="replay"&&t.mode!=="local"&&String(t.source||"").startsWith("model:")).length;
+  const live=!llmBlocked&&LIVE_MODEL&&mode!=="local";
   el.innerHTML=`<div>${archiveIsSample?"SAMPLE ARCHIVE · daily runs start at 18:17 UTC":`DAILY EVOLUTION · <b>day ${days||0}</b> · ${runs.length} runs · last ${esc(lastDate||"–")}`}</div>
 <div><b>${words}</b> dialect words adopted · ${esc((archive&&archive.memory)?"memory carried over":"no long-term memory yet")}</div>
 <div><span class="k">ASCI wants:</span> ${esc(agendas.ASCI||"—")}</div><div><span class="k2">ASCI2 wants:</span> ${esc(agendas.ASCI2||"—")}</div>
@@ -1536,7 +1536,7 @@ for(const button of document.querySelectorAll("#modes button")){
 }
 compactMode.value=mode;
 compactMode.addEventListener("change",()=>setMode(compactMode.value));
-function setMode(m){mode=m;director=null;directorAge=99;$("#dirSay").classList.remove("show");document.querySelectorAll("[data-mode]").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));
+function setMode(m){mode=m;director=null;directorAge=99;updateEvo();$("#dirSay").classList.remove("show");document.querySelectorAll("[data-mode]").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));
   compactMode.value=m;
   if(session.turns.length)sysMsg("Mode → "+modeLabel(m));}
 document.querySelectorAll("[data-mode]").forEach(b=>b.addEventListener("click",()=>setMode(b.dataset.mode)));
