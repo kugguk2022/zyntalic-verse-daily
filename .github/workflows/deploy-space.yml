@@ -43,9 +43,19 @@ jobs:
                             path_in_repo=PREFIX, allow_patterns=["verse/**", "sample/**"],
                             delete_patterns=["verse/**", "sample/**"],
                             commit_message=f"Verse files from GitHub {sha}")
-          files = ["server.py", "launcher.html", "launcher-lab-only.html"]
-          api.create_commit(repo_id=SPACE, repo_type="space",
-                            operations=[CommitOperationAdd(path_in_repo=f, path_or_fileobj=f"dual/{f}") for f in files],
-                            commit_message=f"Serve the Verse at /verse (GitHub {sha})")
+          files = ["server.py", "launcher.html", "launcher-lab-only.html", "Dockerfile"]
+          ops = [CommitOperationAdd(path_in_repo=f, path_or_fileobj=f"dual/{f}") for f in files]
+          # Docker runtime: the root is our FastAPI launcher, not a Gradio app, so the HF page
+          # must frame "/" as-is. Only the README front matter changes; its body is kept.
+          readme = open(api.hf_hub_download(SPACE, "README.md", repo_type="space"), encoding="utf-8").read()
+          head, sep, body = readme.partition("\n---\n")
+          keep = [l for l in head.splitlines() if not l.startswith(("sdk:", "sdk_version:", "python_version:", "app_file:", "app_port:"))]
+          i = next(n for n, l in enumerate(keep) if l.startswith("colorTo:")) + 1
+          keep[i:i] = ["sdk: docker", "app_port: 7860"]
+          new = "\n".join(keep) + sep + body
+          if new != readme:
+              ops.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=new.encode("utf-8")))
+          api.create_commit(repo_id=SPACE, repo_type="space", operations=ops,
+                            commit_message=f"Serve the launcher, Lab and Verse as a Docker Space (GitHub {sha})")
           print("deployed to", SPACE)
           PY
