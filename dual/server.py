@@ -1,5 +1,6 @@
 """Serve the Zyntalic launcher, the A/B Lab (/astra/) and the Verse (/verse/).
 
+Live agent replies come from verse_live.py (HF Inference, Space secret HF_TOKEN, capped).
 The Verse files live in verse_site/ and are deployed from GitHub
 (kugguk2022/zyntalic-verse-daily, workflow deploy-space). Its daily evolution is read
 by the browser from the dataset kugguk/zyntalic-verse-archive, so it changes without
@@ -11,9 +12,10 @@ from pathlib import Path
 import gradio as gr
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+import verse_live
 from app import demo
 
 ROOT = Path(__file__).resolve().parent
@@ -43,6 +45,30 @@ def zebracorn_mark():
 @server.get("/astra", include_in_schema=False)
 def astra_slash():
     return RedirectResponse("./astra/", status_code=308)
+
+
+@server.get("/api/verse/status", include_in_schema=False)
+def verse_status():
+    return verse_live.BUDGET.status()
+
+
+@server.post("/api/verse/turn", include_in_schema=False)
+async def verse_turn(request: Request):
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"detail": "invalid JSON"}, status_code=400)
+    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "?")
+    prompt = body.get("prompt") if isinstance(body, dict) else None
+    try:
+        from starlette.concurrency import run_in_threadpool
+        return await run_in_threadpool(verse_live.turn, prompt, ip)
+    except verse_live.BadRequest as e:
+        return JSONResponse({"detail": str(e)}, status_code=400)
+    except verse_live.LimitReached as e:
+        return JSONResponse({"detail": str(e)}, status_code=429)
+    except verse_live.Upstream as e:
+        return JSONResponse({"detail": str(e)}, status_code=502)
 
 
 @server.get("/verse", include_in_schema=False)

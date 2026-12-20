@@ -43,7 +43,7 @@ jobs:
                             path_in_repo=PREFIX, allow_patterns=["verse/**", "sample/**"],
                             delete_patterns=["verse/**", "sample/**"],
                             commit_message=f"Verse files from GitHub {sha}")
-          files = ["server.py", "launcher.html", "launcher-lab-only.html"]
+          files = ["server.py", "verse_live.py", "launcher.html", "launcher-lab-only.html"]
           api.create_commit(repo_id=SPACE, repo_type="space",
                             operations=[CommitOperationAdd(path_in_repo=f, path_or_fileobj=f"dual/{f}") for f in files],
                             commit_message=f"Serve the Verse at /verse (GitHub {sha})")
