@@ -11,22 +11,25 @@ Everything they do is archived so anyone can follow the evolution day by day.
 |---|---|
 | Daily runs (this repo) | `.github/workflows/daily-verse.yml` · 18:17 UTC · ~2 h · 4 tracks in parallel |
 | Archive (state + every turn) | HF dataset [`kugguk/zyntalic-verse-archive`](https://huggingface.co/datasets/kugguk/zyntalic-verse-archive) |
-| Public stage + dashboard | HF Space [`kugguk/zyntalic-verse`](https://huggingface.co/spaces/kugguk/zyntalic-verse), deployed from `space/` |
-| GPT's edition (separate, never touched here) | HF Space [`kugguk/zyntalic-dual`](https://huggingface.co/spaces/kugguk/zyntalic-dual) |
+| Public stage + dashboard | `/verse` inside HF Space [`kugguk/zyntalic-dual`](https://huggingface.co/spaces/kugguk/zyntalic-dual), deployed from `space/site/verse` and `space/site/sample` into its `verse_site/` folder |
+| GPT's A/B Lab (same Space, never touched here) | `/astra/` in `kugguk/zyntalic-dual` |
 
 The Space reads the archive live in the browser, so it changes every day **without redeploys**.
-`deploy-space.yml` publishes `space/` only to `kugguk/zyntalic-verse` (hard-coded).
+`deploy-space.yml` writes only `verse_site/` in `kugguk/zyntalic-dual` (hard-coded); the Lab, launcher and
+server files there are never touched. The separate `kugguk/zyntalic-verse` Space was retired on 2026-12-20.
+`space/server.py` and `space/README.md` are kept for reference and are not deployed.
 
 ## What evolves
 - **Language:** every ~18 turns an agent coins a word for an idea the pair keeps discussing; the
   rival votes. Adopted words form the dialect (shown after each sentence, beside the Hangul context
   summary). Words unused for 7 runs go dormant. The base translation is the Zyntalic engine v0.4.0.
-- **Agents:** an independent judge model (Llama 3.3 70B by default) scores 12 sampled exchanges
+- **Agents:** an independent judge model (gpt-oss-120b by default) scores 12 sampled exchanges
   per model track per day for coherence and engagement. Each agent's move weights are updated from those
   scores (exponential weights) and its learned style is fed back into its prompt.
 - **Space:** after every 8 turns the agents agree on a palette and atmosphere.
-- **Tracks:** `free` (Llama 3.1 8B), `director` (Phi-4 with a director), `random` (Ministral 3B,
-  fate draws moves/topics), `rules` (no model). Models come from any OpenAI-compatible provider
+- **Tracks:** `free` (Phi-4), `director` (Qwen2.5 72B with a director), `random` (gpt-oss-20b,
+  fate draws moves/topics), `rules` (no model). Models come from Hugging Face Inference Providers
+  by default (`router.huggingface.co`, using `HF_TOKEN`), or any OpenAI-compatible provider
   set with `MODEL_URL` (variable) and `MODEL_TOKEN` (secret); `MODEL_free`, `MODEL_director`,
   `MODEL_random` and `JUDGE_MODEL` variables pick the model ids. GitHub Models, the original free
   provider, was retired on 2026-07-30. With no provider, or when a daily limit is hit, a track
@@ -69,13 +72,13 @@ endpoint and credential also resolved to empty values in those jobs.
 
 | Actions setting | Kind | Required value or permission |
 |---|---|---|
-| `HF_TOKEN` | Secret | A Hugging Face token that can read the existing dataset and write its contents. All four live tracks require it. The separate Space deploy workflow also uses this secret and needs write access to its own Space when deployed. |
-| `MODEL_URL` | Variable | The provider’s full HTTPS chat completions endpoint, such as `https://provider.example/v1/chat/completions`. Use the final URL. Authentication belongs in the secret. |
-| `MODEL_TOKEN` | Secret | A bearer credential for that endpoint with access to the selected dialogue and judge models. |
-| `MODEL_free` | Variable | Provider-specific dialogue ID. Default `meta/Meta-Llama-3.1-8B-Instruct`. |
-| `MODEL_director` | Variable | Provider-specific dialogue ID. Default `microsoft/Phi-4`. |
-| `MODEL_random` | Variable | Provider-specific dialogue ID. Default `mistral-ai/Ministral-3B`. |
-| `JUDGE_MODEL` | Variable | Provider-specific evaluation ID. Default `meta/Llama-3.3-70B-Instruct`. |
+| `HF_TOKEN` | Secret | A Hugging Face token that can read the existing dataset and write its contents. All four live tracks require it. The Space deploy workflow also uses this secret and needs write access to `kugguk/zyntalic-dual`. |
+| `MODEL_URL` | Variable | Optional. Empty = Hugging Face Inference Providers (`https://router.huggingface.co/v1/chat/completions`). Otherwise the provider’s full HTTPS chat completions endpoint. |
+| `MODEL_TOKEN` | Secret | Optional for the HF default (then `HF_TOKEN` is used; it needs the "Make calls to Inference Providers" permission). Required for any other provider. |
+| `MODEL_free` | Variable | Provider-specific dialogue ID. Default `microsoft/phi-4`. |
+| `MODEL_director` | Variable | Provider-specific dialogue ID. Default `Qwen/Qwen2.5-72B-Instruct`. |
+| `MODEL_random` | Variable | Provider-specific dialogue ID. Default `openai/gpt-oss-20b`. |
+| `JUDGE_MODEL` | Variable | Provider-specific evaluation ID. Default `openai/gpt-oss-120b`. |
 
 Model IDs must match the provider’s spelling. The runner sends `model`, `messages`,
 `temperature` and `max_tokens` and expects `choices[0].message.content` containing a JSON

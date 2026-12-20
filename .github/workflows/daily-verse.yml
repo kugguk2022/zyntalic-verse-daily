@@ -36,7 +36,7 @@ jobs:
     env:
       TRACK: ${{ matrix.track }}
       ARCHIVE_REPO: kugguk/zyntalic-verse-archive
-      MODEL_URL: ${{ vars.MODEL_URL }}
+      MODEL_URL: ${{ vars.MODEL_URL }}            # empty = Hugging Face Inference Providers
       MODEL: ${{ vars[format('MODEL_{0}', matrix.track)] }}
       JUDGE_MODEL: ${{ vars.JUDGE_MODEL }}
       DRY_RUN: ${{ github.ref != 'refs/heads/main' && '1' || '0' }}

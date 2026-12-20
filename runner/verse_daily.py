@@ -12,9 +12,9 @@ Who writes the English lines:
 Environment:
   HF_TOKEN            write token for the archive dataset (required to save)
   ARCHIVE_REPO        dataset id, default kugguk/zyntalic-verse-archive
-  MODEL_URL           OpenAI-compatible chat completions URL (no default: GitHub Models,
-                      the original provider, was retired on 2026-07-30)
-  MODEL_TOKEN         bearer token for MODEL_URL
+  MODEL_URL           OpenAI-compatible chat completions URL, default Hugging Face Inference
+                      Providers (router.huggingface.co); GitHub Models was retired on 2026-07-30
+  MODEL_TOKEN         bearer token for MODEL_URL; for the HF default, HF_TOKEN is used when unset
   MODEL               model id at that provider
   MAX_MODEL_CALLS     default 140
   RUN_MINUTES         default 120
@@ -54,26 +54,29 @@ import adherence as adh  # noqa: E402
 from provider_check import safe_open, validate_endpoint  # noqa: E402
 
 ARCHIVE_REPO = os.environ.get("ARCHIVE_REPO", "kugguk/zyntalic-verse-archive")
-SPACE_BUNDLE = "https://huggingface.co/spaces/kugguk/zyntalic-verse/resolve/main/site/verse/engine/zyntalic-zip.wasm"
+SPACE_BUNDLE = "https://huggingface.co/spaces/kugguk/zyntalic-dual/resolve/main/verse_site/verse/engine/zyntalic-zip.wasm"
+# Hugging Face Inference Providers: OpenAI-compatible, billed to the HF account that owns the token
+HF_ROUTER = "https://router.huggingface.co/v1/chat/completions"
 DEFAULT_MODELS = {
-    "free": "meta/Meta-Llama-3.1-8B-Instruct",
-    "director": "microsoft/Phi-4",
-    "random": "mistral-ai/Ministral-3B",
+    "free": "microsoft/phi-4",
+    "director": "Qwen/Qwen2.5-72B-Instruct",
+    "random": "openai/gpt-oss-20b",
     "rules": "",
 }
 TRACK = os.environ.get("TRACK", "free")
 if TRACK not in DEFAULT_MODELS:
     raise SystemExit("TRACK must be free, director, random or rules")
 MODEL = os.environ.get("MODEL") or os.environ.get(f"MODEL_{TRACK}") or DEFAULT_MODELS[TRACK]
-MODEL_URL = os.environ.get("MODEL_URL", "")
+MODEL_URL = os.environ.get("MODEL_URL") or HF_ROUTER
 DRY = os.environ.get("DRY_RUN") == "1"
 USE_PROVIDER = not DRY and TRACK != "rules" and validate_endpoint(MODEL_URL)
-MODEL_TOKEN = os.environ.get("MODEL_TOKEN", "") if USE_PROVIDER else ""
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
+# one HF token covers both the archive and HF Inference; MODEL_TOKEN overrides it for another provider
+MODEL_TOKEN = (os.environ.get("MODEL_TOKEN") or (HF_TOKEN if MODEL_URL == HF_ROUTER else "")) if USE_PROVIDER else ""
 MAX_CALLS = int(os.environ.get("MAX_MODEL_CALLS", "140"))
 RUN_MIN = float(os.environ.get("RUN_MINUTES", "120"))
 TURN_S = float(os.environ.get("TURN_SECONDS", "70"))
-JUDGE_MODEL = os.environ.get("JUDGE_MODEL") or "meta/Llama-3.3-70B-Instruct"
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL") or "openai/gpt-oss-120b"
 JUDGE_SAMPLES = int(os.environ.get("JUDGE_SAMPLES", "12"))
 COIN_EVERY = int(os.environ.get("COIN_EVERY", "18"))
 ROOT = Path(os.environ.get("OUT_DIR", "out"))      # mirrors the dataset root
@@ -195,9 +198,14 @@ def ask_judge(prompt: str) -> dict | None:
 
 
 def _post(prompt: str, model: str, token: str, temperature: float):
-    body = json.dumps({"model": model, "temperature": temperature, "max_tokens": 200 if temperature == 0 else 350,
-                       "messages": [{"role": "system", "content": "Reply with one JSON object only."},
-                                    {"role": "user", "content": prompt}]}).encode()
+    payload = {"model": model, "temperature": temperature, "max_tokens": 200 if temperature == 0 else 350,
+               "messages": [{"role": "system", "content": "Reply with one JSON object only."},
+                            {"role": "user", "content": prompt}]}
+    if model.startswith("openai/gpt-oss"):
+        # reasoning models spend tokens before answering; keep reasoning short and leave room for the JSON
+        payload["reasoning_effort"] = "low"
+        payload["max_tokens"] = 1500
+    body = json.dumps(payload).encode()
     try:
         req = urllib.request.Request(MODEL_URL, data=body, method="POST",
                                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",

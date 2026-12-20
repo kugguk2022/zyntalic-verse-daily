@@ -118,7 +118,8 @@ def test_preflight_separates_missing_archive_and_provider(tmp_path):
                             env={"PATH": os.defpath, "TRACK": "free"}, text=True, capture_output=True)
     assert result.returncode == 1
     assert "archive: HF_TOKEN is missing" in result.stdout
-    assert "missing MODEL_URL, MODEL_TOKEN" in result.stdout
+    # MODEL_URL defaults to Hugging Face Inference Providers, so only the token can be missing
+    assert "missing MODEL_TOKEN" in result.stdout
     assert not (tmp_path / "out").exists()
 
 
@@ -198,3 +199,18 @@ def test_reward_feedback_survives_restart(track, score, tmp_path, monkeypatch):
             if day == 2:
                 assert all(("strongest moves are concede" in prompt) == (score == 5) for prompt in prompts)
         previous_weight = weights[0]
+
+
+def test_hf_inference_defaults_use_hf_token(tmp_path):
+    code = ("import verse_daily as v; print(v.MODEL_URL); print(v.MODEL); print(v.JUDGE_MODEL); "
+            "print(v.MODEL_TOKEN == 'hf_test'); print('zyntalic-dual/resolve/main/verse_site/' in v.SPACE_BUNDLE)")
+    env = {"PATH": os.defpath, "TRACK": "free", "DRY_RUN": "0", "HF_TOKEN": "hf_test", "PYTHONPATH": str(RUNNER)}
+    out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, text=True,
+                         capture_output=True, check=True).stdout.split()
+    assert out == ["https://router.huggingface.co/v1/chat/completions", "microsoft/phi-4",
+                   "openai/gpt-oss-120b", "True", "True"]
+    # another provider never receives the HF token
+    env.update(MODEL_URL="https://provider.example/v1/chat/completions")
+    out = subprocess.run([sys.executable, "-c", "import verse_daily as v; print(repr(v.MODEL_TOKEN))"],
+                         cwd=tmp_path, env=env, text=True, capture_output=True, check=True).stdout.strip()
+    assert out == "''"

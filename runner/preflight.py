@@ -1,5 +1,4 @@
 """Check the next track's archive and provider without generating or publishing."""
-import os
 
 import verse_daily as verse
 from provider_check import check_provider
@@ -23,7 +22,7 @@ def main() -> int:
     if verse.TRACK == "rules":
         print("rules: dialogue uses local rules; remote judging is disabled")
     else:
-        for message in check_provider(verse.MODEL_URL, os.environ.get("MODEL_TOKEN", ""),
+        for message in check_provider(verse.MODEL_URL, verse.MODEL_TOKEN,
                                       verse.MODEL, verse.JUDGE_MODEL):
             print(message)
     return 0 if archive_ready else 1

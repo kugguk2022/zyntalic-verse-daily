@@ -1,10 +1,12 @@
 name: Deploy Space
 
-# Publishes ./space to Claude's Space only. GPT's Space (kugguk/zyntalic-dual) is never touched.
+# Publishes the Verse (./space/site/verse + ./space/site/sample) into kugguk/zyntalic-dual
+# under verse_site/ only. Dual's server.py serves it at /verse; every other file in that
+# Space (the A/B Lab, launcher, server) is left untouched.
 on:
   push:
     branches: [main]
-    paths: ["space/**", ".github/workflows/deploy-space.yml"]
+    paths: ["space/site/verse/**", "space/site/sample/**", ".github/workflows/deploy-space.yml"]
   workflow_dispatch:
 
 permissions:
@@ -19,17 +21,21 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "huggingface_hub>=0.25"
-      - name: Upload ./space to kugguk/zyntalic-verse
+      - name: Upload the Verse to kugguk/zyntalic-dual/verse_site
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           python - <<'PY'
-          import os
+          import os, sys
           from huggingface_hub import HfApi
-          SPACE = "kugguk/zyntalic-verse"          # hard-coded on purpose
-          assert SPACE != "kugguk/zyntalic-dual"
+          if not os.environ.get("HF_TOKEN"):
+              sys.exit("::error::HF_TOKEN secret is missing (Settings > Secrets and variables > Actions)")
+          SPACE, PREFIX = "kugguk/zyntalic-dual", "verse_site"   # hard-coded on purpose
           HfApi(token=os.environ["HF_TOKEN"]).upload_folder(
-              folder_path="space", repo_id=SPACE, repo_type="space",
-              commit_message="deploy from GitHub " + os.environ.get("GITHUB_SHA", "")[:7])
-          print("deployed to", SPACE)
+              folder_path="space/site", repo_id=SPACE, repo_type="space",
+              path_in_repo=PREFIX,                       # writes and deletes stay inside verse_site/
+              allow_patterns=["verse/**", "sample/**"],
+              delete_patterns=["verse/**", "sample/**"],
+              commit_message="Verse deploy from GitHub " + os.environ.get("GITHUB_SHA", "")[:7])
+          print("deployed to", SPACE, PREFIX)
           PY
