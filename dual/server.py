@@ -7,6 +7,10 @@ by the browser from the dataset kugguk/zyntalic-verse-archive, so it changes wit
 redeploys. If verse_site/ is missing, Verse links forward to the lab.
 """
 
+import json
+import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import gradio as gr
@@ -22,6 +26,31 @@ ROOT = Path(__file__).resolve().parent
 VERSE = ROOT / "verse_site"
 HAS_VERSE = (VERSE / "verse" / "index.html").is_file()
 server = FastAPI(title="Zyntalic Dual")
+
+
+@server.middleware("http")
+async def audit_api(request: Request, call_next):
+    path = request.url.path
+    group = {"/api/verse/turn": "verse.turn", "/api/verse/status": "verse.status"}.get(path)
+    if not group and path.startswith("/astra/"):
+        group = "lab"
+    if not group and path.startswith("/api/"):
+        group = "other.api"
+    if not group:
+        return await call_next(request)
+    started = time.monotonic()
+    event = {"event": "dual.http", "id": uuid.uuid4().hex, "route": group,
+             "utc": datetime.now(timezone.utc).isoformat(), "status": 500,
+             "method": request.method if request.method in ("GET", "POST", "OPTIONS") else "other"}
+    request.state.audit = event
+    try:
+        response = await call_next(request)
+        response.headers["X-Dual-Request-ID"] = event["id"]
+        event["status"] = response.status_code
+        return response
+    finally:
+        event["ms_to_headers"] = round((time.monotonic() - started) * 1000)
+        print(json.dumps(event), flush=True)
 
 
 @server.get("/", include_in_schema=False)
@@ -55,14 +84,19 @@ def verse_status():
 @server.post("/api/verse/turn", include_in_schema=False)
 async def verse_turn(request: Request):
     try:
-        body = await request.json()
-    except ValueError:
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 160_000:
+                return JSONResponse({"detail": "request too large"}, status_code=413)
+            raw.extend(chunk)
+        body = json.loads(raw)
+    except (ValueError, RecursionError):
         return JSONResponse({"detail": "invalid JSON"}, status_code=400)
     ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "?")
     prompt = body.get("prompt") if isinstance(body, dict) else None
     try:
         from starlette.concurrency import run_in_threadpool
-        return await run_in_threadpool(verse_live.turn, prompt, ip)
+        return await run_in_threadpool(verse_live.turn, prompt, ip, audit=request.state.audit)
     except verse_live.BadRequest as e:
         return JSONResponse({"detail": str(e)}, status_code=400)
     except verse_live.LimitReached as e:
@@ -90,4 +124,4 @@ else:
 server = gr.mount_gradio_app(server, demo, path="/astra", ssr_mode=False)
 
 if __name__ == "__main__":
-    uvicorn.run(server, host="0.0.0.0", port=7860)
+    uvicorn.run(server, host="0.0.0.0", port=7860, access_log=False)
