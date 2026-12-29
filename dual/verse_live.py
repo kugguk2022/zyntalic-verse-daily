@@ -133,12 +133,14 @@ def _post(body: dict, token: str) -> dict:
         return json.loads(r.read())
 
 
-def turn(prompt, ip: str, post=None) -> dict:
+def turn(prompt, ip: str, post=None, *, audit=None) -> dict:
     prompt = check_prompt(prompt)
     token = _token()
     if not token:
         raise LimitReached("live replies are not configured")
     BUDGET.take(ip)
+    if audit is not None:
+        audit.update(provider="hf", model=MODEL, attempted=True)
     body = {"model": MODEL, "temperature": 0.8, "max_tokens": 420,
             "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]}
     try:
@@ -151,6 +153,11 @@ def turn(prompt, ip: str, post=None) -> dict:
     except (OSError, ValueError) as e:
         raise Upstream("provider unreachable") from e
     usage = data.get("usage") or {}
+    if audit is not None and isinstance(usage, dict):
+        for field in ("prompt_tokens", "completion_tokens"):
+            value = usage.get(field)
+            if type(value) is int and value >= 0:
+                audit[field] = value
     content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
     BUDGET.spend(int(usage.get("prompt_tokens") or len(prompt) / 4), int(usage.get("completion_tokens") or len(content) / 4))
     m = re.search(r"\{[\s\S]*\}", content)
