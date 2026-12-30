@@ -20,6 +20,16 @@ The Space reads the archive live in the browser, so it changes every day **witho
 files (`app.py`, engine, theme) are never touched. The separate `kugguk/zyntalic-verse` Space was retired on 2026-12-20.
 `space/server.py` and `space/README.md` are kept for reference and are not deployed.
 
+## Live replies in the Space
+On Hugging Face the Verse page answers visitors through `dual/verse_live.py`, a small proxy in
+`kugguk/zyntalic-dual` (`POST /api/verse/turn`, `GET /api/verse/status`). It forwards only the four Verse
+prompt templates to `Qwen/Qwen2.5-72B-Instruct` on HF Inference Providers with the Space secret `HF_TOKEN`
+(an inference-only token is enough), and caps spending: 40 calls per visitor per 10 minutes, 1200 calls a
+day (about 400 two-agent exchanges) and an estimated USD 20 a month (`VERSE_IP_CALLS`, `VERSE_DAILY_CALLS`,
+`VERSE_MONTHLY_USD`, `VERSE_MODEL` override them as Space variables). Without the secret, or once a cap is hit,
+the page says so and falls back to local evolution. Each agent reply also sets the shared weather and light,
+and every line shows its English meaning paired sentence by sentence with the Zyntalic surface.
+
 ## What evolves
 - **Language:** every ~18 turns an agent coins a word for an idea the pair keeps discussing; the
   rival votes. Adopted words form the dialect (shown after each sentence, beside the Hangul context
