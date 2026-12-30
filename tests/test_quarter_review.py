@@ -238,3 +238,18 @@ def test_cli_without_dates_reviews_the_preceding_quarter(tmp_path):
     assert code == 0
     record = json.loads((out / "review.json").read_text())
     assert (record["review"], record["start"], record["end_inclusive"]) == ("2027-Q1", "2027-01-01", "2027-03-31")
+
+
+def test_long_gaps_are_shown_as_date_ranges():
+    assert qr.date_ranges(["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-31", "2026-11-01", "2026-12-25"]) == \
+        "2026-10-01 to 2026-10-03, 2026-10-31 to 2026-11-01, 2026-12-25"
+    assert qr.date_ranges([]) == ""
+
+
+def test_a_quarter_with_mostly_missing_days_stays_readable(tmp_path):
+    root = write_archive(tmp_path / "archive", days=("2027-03-30", "2027-03-31"), partial=None)
+    rec = qr.build(root, dt.date(2027, 1, 1), dt.date(2027, 3, 31), REV, label="2027-Q1")
+    text = qr.render(rec, "FORM")
+    assert "free: 2027-01-01 to 2027-03-29" in text
+    assert "8 / 360" in text
+    assert rec["evidence"]["operations"]["missing_dates"]["free"][0] == "2027-01-01"    # JSON keeps every date

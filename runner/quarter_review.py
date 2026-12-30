@@ -119,6 +119,17 @@ def build(root: Path, start: dt.date, end: dt.date, revision: str, *, label: str
     }
 
 
+def date_ranges(days: list[str]) -> str:
+    """Collapse consecutive ISO dates: a missed month reads as one range, not thirty entries."""
+    spans = []
+    for d in sorted(dt.date.fromisoformat(x) for x in days):
+        if spans and (d - spans[-1][1]).days == 1:
+            spans[-1][1] = d
+        else:
+            spans.append([d, d])
+    return ", ".join(str(a) if a == b else f"{a} to {b}" for a, b in spans)
+
+
 def find_zero_placeholders(missing: dict) -> list[str]:
     """Guard for 'never treat missing data as a zero': every missing item needs a reason in words."""
     return [k for k, v in missing.items() if not isinstance(v, str) or not v.strip() or v.strip() in {"0", "0.0"}]
@@ -130,7 +141,7 @@ def render(record: dict, template: str) -> str:
     expected = ops["expected_track_runs"]
 
     def dates(per_track):
-        shown = [f"{tr}: {', '.join(v)}" for tr, v in per_track.items() if v]
+        shown = [f"{tr}: {date_ranges(v)}" for tr, v in per_track.items() if v]
         return "; ".join(shown) or "none"
 
     if integ.get("prior_revision"):
