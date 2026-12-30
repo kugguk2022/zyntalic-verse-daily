@@ -253,3 +253,18 @@ def test_a_quarter_with_mostly_missing_days_stays_readable(tmp_path):
     assert "free: 2027-01-01 to 2027-03-29" in text
     assert "8 / 360" in text
     assert rec["evidence"]["operations"]["missing_dates"]["free"][0] == "2027-01-01"    # JSON keeps every date
+
+
+def test_an_unindexed_day_file_makes_the_evidence_inconsistent(tmp_path):
+    root = write_archive(tmp_path / "archive")
+    days = root / "tracks/random/days"
+    (days / "2027-01-02-run0009.jsonl").write_bytes((days / "2027-01-02-run0002.jsonl").read_bytes())
+    with pytest.raises(ValueError, match="random: day files and run history disagree"):
+        qr.build(root, dt.date(2027, 1, 1), dt.date(2027, 1, 3), REV, label="test")
+
+
+def test_an_unindexed_day_file_outside_the_window_is_still_rejected(tmp_path):
+    root = write_archive(tmp_path / "archive")
+    (root / "tracks/rules/days/2026-06-01-run0007.jsonl").write_text("{}\n")
+    with pytest.raises(ValueError, match="rules: day files and run history disagree"):
+        qr.build(root, dt.date(2027, 1, 1), dt.date(2027, 1, 3), REV, label="test")

@@ -77,6 +77,15 @@ def build(root: Path, start: dt.date, end: dt.date, revision: str, *, label: str
     """Measure one window. Raises ValueError (or OSError) when the evidence is inconsistent."""
     report = audit(Path(root), start, end, revision)
     current = manifest or {**snap.local_manifest(root), "repo": repo, "revision": revision}
+    # The reader follows index.json, so a day file the index does not list would be left out of every
+    # measure without a trace. The daily run's own preflight refuses that state; so does the review.
+    for tr in TRACKS:
+        indexed = {f"tracks/{tr}/{r['file']}" for r in json.loads(
+            (Path(root) / "tracks" / tr / "index.json").read_text(encoding="utf-8"))["runs"]}
+        on_hand = {p for p in current["files"] if p.startswith(f"tracks/{tr}/days/")}
+        if indexed != on_hand:
+            raise ValueError(f"{tr}: day files and run history disagree: "
+                             + ", ".join(sorted(indexed ^ on_hand)[:5]))
     days = (end - start).days + 1
     all_days = [str(start + dt.timedelta(days=n)) for n in range(days)]
     total, tracks = report["total"], report["tracks"]

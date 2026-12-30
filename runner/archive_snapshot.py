@@ -35,6 +35,9 @@ def fetch(api, repo: str, revision: str, dest: Path) -> dict:
     """Download tracks/ at one pinned revision into dest and return its manifest."""
     require_revision(revision)
     dest = Path(dest)
+    if (dest / "tracks").exists():
+        # Leftovers from another revision would be audited as if they were pinned. Nothing is removed here.
+        raise ValueError("fetch needs an empty folder: this one already holds tracks/")
     files = {}
     listed = api.list_repo_tree(repo, path_in_repo="tracks", recursive=True, revision=revision, repo_type="dataset")
     for item in sorted((i for i in listed if EVIDENCE.fullmatch(i.path)), key=lambda i: i.path):

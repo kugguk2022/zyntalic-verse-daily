@@ -125,3 +125,14 @@ def test_compare_of_identical_manifests_is_clean():
     m = {"revision": "1" * 40, "files": {"tracks/rules/days/a.jsonl": entry(b"x")}}
     assert snap.compare(m, m) == {"prior_revision": "1" * 40, "checked": 1, "unchanged": 1,
                                   "altered": [], "missing": []}
+
+
+def test_fetch_refuses_a_folder_that_already_holds_tracks(tmp_path):
+    # Files left over from another revision would be read as if they belonged to this one.
+    stale = tmp_path / "tracks/free/state.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b'{"version": 1, "from": "an older revision"}')
+    hub = FakeHub()
+    with pytest.raises(ValueError, match="empty"):
+        snap.fetch(hub, "example/archive", REV, tmp_path)
+    assert hub.revisions == [] and stale.exists()      # nothing downloaded, nothing removed
