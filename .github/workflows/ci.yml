@@ -22,3 +22,23 @@ jobs:
         run: python -c "import json; d=json.load(open('inputs/topics.json')); assert isinstance(d.get('topics'), list)"
       - name: Tests and offline four-track smoke
         run: python -m pytest -q tests
+
+  golden-replay:
+    # Needs the network: reads the public archive at the pinned December revision. No secrets.
+    name: December baseline replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Reproduce 3,687 turns and the partial 26 December run from the pinned archive
+        run: >
+          python runner/quarter_review.py --archive "$RUNNER_TEMP/archive"
+          --fetch kugguk/zyntalic-verse-archive --revision 583852311aefd6e02ad21d4fe1d7c32d7eb83ca8
+          --start 2026-12-21 --end 2026-12-29
+          --prior-manifest docs/verse-2027/evidence/2026-12-manifest.json
+          --expect tests/fixtures/december-baseline.json
+          --code-revision "$GITHUB_SHA" --out "$RUNNER_TEMP/review"
