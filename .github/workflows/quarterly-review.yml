@@ -1,0 +1,57 @@
+name: Quarterly Verse review pack
+
+# Read-only. Pins the public archive at its current head, measures the UTC quarter that
+# just ended, checks that earlier reviewed day files are unchanged and uploads the pack.
+# It uses no secrets, calls no model, starts no run, deploys nothing and writes to no
+# repository or dataset. It never issues a decision: reviewers fill the form in the pack.
+# The pack is an artifact (kept 90 days); commit the signed record under docs/verse-2027/reviews/.
+on:
+  schedule:
+    - cron: "41 5 1 1,4,7,10 *"     # 05:41 UTC on 1 Jan, Apr, Jul, Oct, ahead of the 09:00 London review
+  workflow_dispatch:
+    inputs:
+      quarter:
+        description: "Quarter to review, for example 2027-Q1 (empty = the last full quarter)"
+        default: ""
+      revision:
+        description: "Archive commit SHA, 40 characters (empty = pin the current head)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quarterly-review
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ARCHIVE_REPO: kugguk/zyntalic-verse-archive
+      QUARTER: ${{ inputs.quarter }}
+      REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Build the evidence pack
+        run: |
+          prior=$(ls docs/verse-2027/evidence/*-manifest.json | sort | tail -n 1)
+          set -- --archive "$RUNNER_TEMP/archive" --fetch "$ARCHIVE_REPO" --revision "${REVISION:-head}" \
+                 --prior-manifest "$prior" --code-revision "$GITHUB_SHA" --out review-pack
+          if [ -n "$QUARTER" ]; then set -- "$@" --quarter "$QUARTER"; fi
+          python runner/quarter_review.py "$@"
+      - name: Show the measured evidence
+        if: ${{ always() && hashFiles('review-pack/decision-record.md') != '' }}
+        run: sed '/^---$/q' review-pack/decision-record.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the pack
+        if: ${{ always() && hashFiles('review-pack/review.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: verse-review-${{ github.run_id }}
+          path: review-pack
+          retention-days: 90
