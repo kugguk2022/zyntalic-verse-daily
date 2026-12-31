@@ -940,8 +940,11 @@ function spawn(kind,E){const p={kind,x:Math.random()*W,y:kind==="embers"?H*(.55+
   else if(kind==="embers"){p.vx=(Math.random()-.5)*40;p.vy=-(30+90*E);p.r=1+Math.random()*2;p.max=2+Math.random()*2.5;}
   return p;}
 function rgba(h,a){const[r,g,b]=hex2rgb(h);return`rgba(${r},${g},${b},${a})`;}
-function drawAtmos(t,dt){if(RM){ATM.k=ATM.lk=1;}
-  ATM.k=Math.min(1,ATM.k+dt/2.2);ATM.lk=Math.min(1,ATM.lk+dt/3);ATM.energy+=(ATM.tE-ATM.energy)*Math.min(1,dt*1.5);ATM.tE+=(.35-ATM.tE)*dt*.03;
+function drawAtmos(t,dt){
+  // reduced motion: a still picture of the current light and weather, with no particles, drift, twinkle or ripples
+  if(RM){ATM.k=ATM.lk=1;t=0;ATM.energy=ATM.tE=.35;ATM.flash=0;ATM.parts.length=0;ATM.ripples.length=0;}
+  else{ATM.energy+=(ATM.tE-ATM.energy)*Math.min(1,dt*1.5);ATM.tE+=(.35-ATM.tE)*dt*.03;}
+  ATM.k=Math.min(1,ATM.k+dt/2.2);ATM.lk=Math.min(1,ATM.lk+dt/3);
   const E=ATM.energy;cx.save();
   // light grade, cross-faded between the previous and the current light
   for(const [name,a] of [[ATM.prevLight,1-ATM.lk],[ATM.light,ATM.lk]]){if(a<=0.01)continue;const[c,alpha,top]=LIGHT_TINT[name];
@@ -949,7 +952,7 @@ function drawAtmos(t,dt){if(RM){ATM.k=ATM.lk=1;}
     if(name==="night"){cx.fillStyle="#fff";for(let i=0;i<90;i++){const h=hashStr("s"+i),x=(h%997)/997*W,y=((h>>10)%541)/541*H*.42;cx.globalAlpha=a*(.25+.55*Math.abs(Math.sin(t*.7+i)));cx.fillRect(x,y,1.4,1.4);}cx.globalAlpha=1;}}
   // weather: the current kind fills in while the previous one thins out
   const want={clear:0,rain:140,storm:220,fog:0,snow:110,embers:90,aurora:0}, cur=ATM.weather;
-  const target=Math.round((want[cur]||0)*(.45+.75*E)*ATM.k);
+  const target=RM?0:Math.round((want[cur]||0)*(.45+.75*E)*ATM.k);
   let alive=ATM.parts.filter(p=>p.kind===cur).length;
   for(let i=0;i<4&&alive<target;i++,alive++)ATM.parts.push(spawn(cur,E));
   cx.lineCap="round";
