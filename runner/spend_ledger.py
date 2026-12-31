@@ -1,5 +1,8 @@
 """One append-only spend ledger per UTC day, shared by every environment (contract "Resource allocation").
 
+The ledger day is the UTC day the call is made, which is not always the slot's scheduled date: a PM
+slot that runs past midnight spends from the new day while keeping its own per-slot ceiling.
+
 A call is reserved, under a file lock, before it is sent. Every reservation counts against the
 ceilings whether the call later succeeds, fails or is never heard from, so a failed request, a retry
 or a runner restart cannot create allowance. Calls whose outcome is unknown stay listed until settled.
@@ -30,7 +33,7 @@ class BudgetExceeded(Exception):
 class Ledger:
     def __init__(self, root: Path, day: str):
         dt.date.fromisoformat(day)
-        self.day, self.path = day, Path(root) / f"{day}.jsonl"
+        self.day, self.root, self.path = day, Path(root), Path(root) / f"{day}.jsonl"
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def _rows(self, handle) -> list[dict]:
@@ -55,20 +58,22 @@ class Ledger:
         """Hold one attempt. Returns "reserved", or "exists" when this request id already holds it."""
         if kind not in TRACK_SLOT:
             raise ValueError(f"unknown call kind {kind!r}")
-        if slots.parse(slot).date != self.day:
-            raise ValueError(f"slot {slot} does not belong to the {self.day} ledger")
+        age = (dt.date.fromisoformat(self.day) - dt.date.fromisoformat(slots.parse(slot).date)).days
+        if age not in (0, 1):       # today's slots, or yesterday's slot still running past midnight
+            raise ValueError(f"slot {slot} cannot spend from the {self.day} ledger")
         call = {"slot": slot, "track": track, "kind": kind}
         with open(self.path, "a+", encoding="utf-8") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             held = [r for r in self._rows(handle) if r["type"] == "reserve"]
-            for row in held:
+            earlier = self._slot_rows_from_yesterday(slot) if age == 1 else []
+            for row in held + earlier:
                 if row["request_id"] == request_id:
                     if {k: row[k] for k in call} != call:
                         raise ValueError(f"request id {request_id} already belongs to a different call")
                     return "exists"
             if track not in MODEL_TRACKS:
                 raise BudgetExceeded(f"{track}: this track may not call a model")
-            same = sum(r["slot"] == slot and r["track"] == track and r["kind"] == kind for r in held)
+            same = sum(r["slot"] == slot and r["track"] == track and r["kind"] == kind for r in held + earlier)
             if same >= TRACK_SLOT[kind]:
                 raise BudgetExceeded(f"{slot}/{track}: {kind} ceiling of {TRACK_SLOT[kind]} reached")
             if sum(r["kind"] == kind for r in held) >= DAY[kind]:
@@ -76,6 +81,11 @@ class Ledger:
             self._append(handle, {"type": "reserve", "request_id": request_id, **call,
                                   "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
         return "reserved"
+
+    def _slot_rows_from_yesterday(self, slot: str) -> list[dict]:
+        """This slot's reservations made before midnight; they count toward its ceiling, not today's day total."""
+        day = str(dt.date.fromisoformat(self.day) - dt.timedelta(days=1))
+        return [r for r in Ledger(self.root, day)._read() if r["type"] == "reserve" and r["slot"] == slot]
 
     def settle(self, request_id: str, outcome: str, **usage):
         """Record what happened to a reserved call. It never returns allowance."""

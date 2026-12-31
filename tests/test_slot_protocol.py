@@ -366,3 +366,108 @@ def test_a_reward_already_accepted_in_an_earlier_slot_cannot_be_credited_again(t
     with pytest.raises(pub.Invalid, match="reward"):
         store.commit(pm, manifests)
     assert store.head() == head
+
+
+# ---------------------------------------------------------------- review findings on PR 13
+
+def test_a_slot_running_past_midnight_spends_from_the_real_day_and_keeps_its_own_ceiling(tmp_path):
+    slot = "qa/2027-01-18/PM"
+    before, after = ledger(tmp_path, "2027-01-18"), ledger(tmp_path, "2027-01-19")
+    for n in range(50):
+        before.reserve(f"g{n}", slot, "free", "generator")
+    for n in range(50, 70):
+        after.reserve(f"g{n}", slot, "free", "generator")        # after midnight: today's ledger, yesterday's slot
+    with pytest.raises(sl.BudgetExceeded, match="free"):
+        after.reserve("g70", slot, "free", "generator")           # the slot's 70 holds across the boundary
+    assert after.used(slot, "free", "generator") == 20
+    assert after.reserve("g10", slot, "free", "generator") == "exists"      # an id reserved yesterday is not charged again
+    day_rows = [r for r in map(json.loads, after.path.read_text().splitlines()) if r["type"] == "reserve"]
+    assert len(day_rows) == 20                                    # and those calls count against the 19th's day ceiling
+
+
+def test_a_ledger_refuses_slots_from_other_days(tmp_path):
+    led = ledger(tmp_path, "2027-01-18")
+    with pytest.raises(ValueError, match="ledger"):
+        led.reserve("a", "qa/2027-01-19/AM", "free", "generator")     # tomorrow's slot
+    with pytest.raises(ValueError, match="ledger"):
+        led.reserve("b", "qa/2027-01-16/PM", "free", "generator")     # two days old
+
+
+def test_a_retry_after_the_next_days_start_keeps_the_persisted_key():
+    first = slots.assign("qa", "17 6 * * *", at("2027-01-18T06:19:00"))
+    retry = slots.assign("qa", "17 6 * * *", at("2027-01-19T09:00:00"), assigned=first.key)
+    assert retry == first
+    with pytest.raises(ValueError, match="assigned"):
+        slots.assign("qa", "17 18 * * *", at("2027-01-19T18:20:00"), assigned=first.key)      # another half
+    with pytest.raises(ValueError, match="assigned"):
+        slots.assign("prod", "17 6 * * *", at("2027-01-19T09:00:00"), assigned=first.key)     # another environment
+    with pytest.raises(ValueError, match="assigned"):
+        slots.assign("qa", "17 6 * * *", at("2027-01-17T09:00:00"), assigned=first.key)       # before it was scheduled
+
+
+def test_an_interrupted_publication_is_repaired_on_retry(tmp_path, monkeypatch):
+    store = pub.Store(tmp_path / "s", "qa", writer="qa")
+    slot = "qa/2027-01-18/AM"
+    manifests = stage_all(store, slot)
+    real, calls = pub.Store._move_pointer, []
+
+    def dies_once(self, pointer, to, reason):
+        calls.append(to)
+        if len(calls) == 1:
+            raise OSError("killed between the record and the pointer")
+        return real(self, pointer, to, reason)
+    monkeypatch.setattr(pub.Store, "_move_pointer", dies_once)
+    with pytest.raises(OSError):
+        store.commit(slot, manifests)
+    assert store.head() is None
+    again = store.commit(slot, manifests)
+    assert again["status"] == "recovered" and store.head() == again["id"]
+    nxt = "qa/2027-01-18/PM"
+    assert store.commit(nxt, stage_all(store, nxt, first=4, n=2))["tracks"]["free"]["last_turn"] == 5
+
+
+def test_a_rolled_back_commit_is_not_mistaken_for_an_interrupted_one(tmp_path):
+    store = pub.Store(tmp_path / "s", "qa", writer="qa")
+    c1 = store.commit("qa/2027-01-18/AM", stage_all(store, "qa/2027-01-18/AM", first=1, n=3))
+    pm = stage_all(store, "qa/2027-01-18/PM", first=4, n=2)
+    store.commit("qa/2027-01-18/PM", pm)
+    store.rollback(c1["id"], reason="bad PM slot")
+    assert store.commit("qa/2027-01-18/PM", pm)["status"] == "already-complete"
+    assert store.head() == c1["id"]                              # the rollback stands
+
+
+def test_events_staged_against_one_parent_cannot_be_attached_to_another(tmp_path):
+    store = pub.Store(tmp_path / "s", "qa", writer="qa")
+    a = store.commit("qa/2027-01-18/AM", stage_all(store, "qa/2027-01-18/AM", first=1, n=2))
+    b = store.commit("qa/2027-01-18/PM", stage_all(store, "qa/2027-01-18/PM", first=3, n=2))
+    stale = stage_all(store, "qa/2027-01-19/PM", first=5, n=2)           # a worker builds on B
+    assert stale["free"]["parent"] == b["id"]
+    store.rollback(a["id"], reason="B was bad")
+    d = store.commit("qa/2027-01-19/AM", stage_all(store, "qa/2027-01-19/AM", first=3, n=2, text="other"))
+    with pytest.raises(pub.Conflict, match="parent"):
+        store.commit("qa/2027-01-19/PM", stale)                           # same turn numbers, different history
+    assert store.head() == d["id"]
+
+
+def test_one_reward_cannot_be_credited_in_several_tracks_of_one_candidate(tmp_path):
+    store = pub.Store(tmp_path / "s", "qa", writer="qa")
+    slot = "qa/2027-01-18/AM"
+    manifests = stage_all(store, slot, n=1)
+    shared = events(slot, "free", 1, 1)[0]["reward"]
+    for track in ("director", "random"):
+        copied = [{**events(slot, track, 1, 1)[0], "reward": shared}]
+        manifests[track] = store.stage(slot, track, copied)
+    with pytest.raises(pub.Invalid, match="reward"):
+        store.commit(slot, manifests)
+    assert store.head() is None
+
+
+def test_a_reward_must_belong_to_its_event_objective_and_scorer(tmp_path):
+    store = pub.Store(tmp_path / "s", "qa", writer="qa")
+    slot = "qa/2027-01-18/AM"
+    manifests = stage_all(store, slot, n=1)
+    ev = events(slot, "free", 1, 1)[0]
+    forged = [{**ev, "reward": {**ev["reward"], "objective": "something-else"}}]      # id no longer matches
+    manifests["free"] = store.stage(slot, "free", forged)
+    with pytest.raises(pub.Invalid, match="reward"):
+        store.commit(slot, manifests)

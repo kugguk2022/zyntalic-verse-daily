@@ -61,13 +61,17 @@ def make_event(*, slot: str, track: str, turn: int, source: str, payload: dict) 
             "event_id": event_id(slot, track, turn), "source": source, "payload": payload, "reward": None}
 
 
+def reward_id(event_id_: str, objective: str, scorer: str) -> str:
+    return _sha(f"{event_id_}/{objective}/{scorer}")[:24]
+
+
 def with_reward(event: dict, *, objective: str, scorer: str, value: float) -> dict:
     """Attach the single reward an event may carry for one objective and scorer version."""
     if event["source"] == "unscored":
         raise ValueError("an unscored event cannot carry a reward")
     if not event["source"].startswith("model:"):
         raise ValueError("fallback, local or replayed text earns no reward")
-    reward = {"id": _sha(f"{event['event_id']}/{objective}/{scorer}")[:24],
+    reward = {"id": reward_id(event["event_id"], objective, scorer),
               "objective": objective, "scorer": scorer, "value": value}
     return {**event, "reward": reward}
 
@@ -192,8 +196,12 @@ class Store:
 
     # ------------------------------------------------------------ worker side
 
-    def stage(self, slot: str, track: str, events: list[dict]) -> dict:
-        """Save one track's events for a slot and return its manifest. Same events, same manifest."""
+    def stage(self, slot: str, track: str, events: list[dict], *, parent: str | None = ...) -> dict:
+        """Save one track's events for a slot and return its manifest. Same events, same manifest.
+
+        `parent` is the accepted commit the worker built on (default: the head right now). The
+        coordinator refuses a manifest whose parent is no longer the head.
+        """
         self._may_write()
         if slots.parse(slot).env != self.env:
             raise Invalid(f"{slot} belongs to another environment than {self.env}")
@@ -208,6 +216,7 @@ class Store:
             os.replace(tmp, path)              # content-addressed: an identical file may already be there
         turns = [e["turn"] for e in events]
         return {"slot": slot, "track": track, "digest": digest, "count": len(events),
+                "parent": self.head() if parent is ... else parent,
                 "first_turn": turns[0] if turns else None, "last_turn": turns[-1] if turns else None}
 
     # ------------------------------------------------------------ coordinator side
@@ -217,6 +226,7 @@ class Store:
         if absent:
             raise Invalid(f"{slot}: no manifest for {', '.join(absent)}")
         spent = {rid for r in self.accepted().values() for t in r["tracks"].values() for rid in t["rewards"]}
+        offered: set[str] = set()       # reward ids across every track of this candidate
         tracks = {}
         for track in TRACKS:
             m = manifests[track]
@@ -229,8 +239,13 @@ class Store:
             if _digest(events) != m["digest"] or len(events) != m["count"]:
                 raise Invalid(f"{slot}/{track}: staged events do not match the manifest digest")
             rewards = [e["reward"]["id"] for e in events if e.get("reward")]
-            if len(set(rewards)) != len(rewards) or spent & set(rewards):
+            if len(set(rewards)) != len(rewards) or (spent | offered) & set(rewards):
                 raise Invalid(f"{slot}/{track}: a reward would be credited twice")
+            offered.update(rewards)
+            for e in events:
+                r = e.get("reward")
+                if r and r.get("id") != reward_id(e["event_id"], r.get("objective"), r.get("scorer")):
+                    raise Invalid(f"{slot}/{track}: turn {e['turn']} carries a reward that is not its own")
             before = parent["tracks"][track] if parent else {"last_turn": 0, "total_turns": 0}
             turn = before["last_turn"]
             for event in events:
@@ -257,7 +272,14 @@ class Store:
             if existing:
                 offered = {t: manifests[t]["digest"] for t in TRACKS if t in manifests}
                 if offered == {t: existing["tracks"][t]["digest"] for t in TRACKS}:
-                    return {**existing, "status": "already-complete"}
+                    pointer = self.pointer()
+                    if any(h["to"] == existing["id"] for h in pointer["history"]):
+                        return {**existing, "status": "already-complete"}      # published; a later rollback stands
+                    # The record was written but the pointer never moved: an interrupted publication.
+                    if pointer["head"] != existing["parent"]:
+                        raise Conflict(f"{slot} was recorded but never published, and the head has moved since")
+                    self._move_pointer(pointer, existing["id"], f"commit {slot} (recovered)")
+                    return {**existing, "status": "recovered"}
                 tag = _sha(_canonical(offered))[:16]
                 path = self.base / "quarantine" / f"{s.date}-{s.half}-{tag}.json"
                 if not path.exists():
@@ -266,6 +288,10 @@ class Store:
                 raise Conflict(f"{slot} is already committed with different content; the newcomer is quarantined")
 
             pointer = self.pointer()
+            for m in manifests.values():
+                if m.get("parent", pointer["head"]) != pointer["head"]:
+                    raise Conflict(f"{slot}/{m['track']} was staged on parent {m.get('parent')}, "
+                                   f"but the accepted head is {pointer['head']}")
             parent = self._commit(pointer["head"])
             tracks = self._validate(slot, manifests, parent)
             commit_id = _sha(_canonical({"slot": slot, "parent": pointer["head"],

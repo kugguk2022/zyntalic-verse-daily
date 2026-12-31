@@ -37,13 +37,23 @@ def parse(key: str) -> Slot:
     return Slot(m[1], m[2], m[3])
 
 
-def assign(env: str, schedule: str, started: dt.datetime) -> Slot:
-    """Identity of the session that `schedule` (the cron expression that fired) started."""
+def assign(env: str, schedule: str, started: dt.datetime, assigned: str | None = None) -> Slot:
+    """Identity of the session that `schedule` (the cron expression that fired) started.
+
+    The first attempt derives the key from its start time. Persist that key and pass it back as
+    `assigned` on every retry: a retry that starts after the next day's window would otherwise be
+    given a new identity.
+    """
     half = CRONS.get(schedule)
     if half is None:
         raise ValueError(f"unknown schedule {schedule!r}: a slot needs one of {sorted(CRONS)}")
     if started.tzinfo is None or started.utcoffset() != dt.timedelta(0):
         raise ValueError("the start time must be timezone-aware UTC")
+    if assigned is not None:
+        slot = parse(assigned)
+        if (slot.env, slot.half) != (env, half) or dt.date.fromisoformat(slot.date) > started.date():
+            raise ValueError(f"assigned key {assigned} does not fit a {env} {half} attempt started {started.date()}")
+        return slot
     # A job can start late, even after midnight. It still belongs to the window that scheduled it.
     day = started.date() if started.time() >= STARTS[half] else started.date() - dt.timedelta(days=1)
     return Slot(env, str(day), half)

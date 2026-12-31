@@ -10,6 +10,13 @@ archive and the Space are unchanged: nothing in `runner/verse_daily.py` imports 
 | `runner/publish.py` | Workers stage immutable events by content digest. One coordinator validates all four tracks against the accepted parent, then advances the pointer. A repeated commit is already complete, different content for a committed slot is quarantined, a failed quality guard holds the candidate, rollback moves the pointer with a reason. Nothing is deleted. A writer may only write into its own environment. |
 | `runner/qa_offline.py` | A seeded rehearsal of the QA gate (7 days, 14 slots, 56 finalized track records) with synthetic turns and no provider calls. |
 
+## Rules a caller must follow
+
+- Persist the slot key from the first attempt and pass it to `slots.assign(..., assigned=key)` on every retry.
+- Open the ledger for the UTC day the call is made. A slot still running after midnight spends from the new day and keeps its own 70/6 ceiling.
+- Stage against the accepted head. A manifest staged on another parent is refused, even when its turn numbers fit.
+- A commit whose pointer move was interrupted is repaired by retrying the same manifests (`status: recovered`).
+
 ## Acceptance suite coverage
 
 | Contract test | Where | State |
