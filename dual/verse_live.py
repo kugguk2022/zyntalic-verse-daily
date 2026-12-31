@@ -35,6 +35,7 @@ DAILY_CALLS = int(os.environ.get("VERSE_DAILY_CALLS", "1200"))
 MONTHLY_USD = float(os.environ.get("VERSE_MONTHLY_USD", "20"))
 MAX_PROMPT = 12_000
 MAX_TOKENS = 420
+TEMPLATE_TOKENS = 64
 PREFIXES = ("You are ASCI", "You are the Director", "You maintain the compressed shared memory")
 SYSTEM = ("You voice characters in 'the Zyntalic verse', a public art piece. Stay inside the role "
           "the user message gives you, keep it safe for a general audience, and reply with one JSON "
@@ -131,8 +132,9 @@ BUDGET = Budget()
 
 
 def reserve_for(prompt: str) -> float:
-    """Upper estimate of one call's cost: a token per character in, the whole reply allowance out."""
-    return (len(prompt) + len(SYSTEM)) * PRICE_IN + MAX_TOKENS * PRICE_OUT
+    """Upper bound on one call's cost: a token per UTF-8 byte in (a token is never less than a byte),
+    an allowance for the chat template, and the whole reply allowance out."""
+    return (len((SYSTEM + prompt).encode("utf-8")) + TEMPLATE_TOKENS) * PRICE_IN + MAX_TOKENS * PRICE_OUT
 
 
 def client_ip(forwarded: str | None, peer: str | None) -> str:
@@ -171,6 +173,21 @@ def _post(body: dict, token: str) -> dict:
         return json.loads(r.read())
 
 
+def _read_reply(data, prompt: str):
+    """Pull the token counts and text out of a provider reply without trusting its shape."""
+    usage = data.get("usage") if isinstance(data, dict) else None
+    usage = usage if isinstance(usage, dict) else {}
+    reported = {f: usage[f] for f in ("prompt_tokens", "completion_tokens")
+                if type(usage.get(f)) is int and usage[f] >= 0}
+    choices = data.get("choices") if isinstance(data, dict) else None
+    first = choices[0] if isinstance(choices, list) and choices else None
+    message = first.get("message") if isinstance(first, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    content = content if isinstance(content, str) else None
+    return (reported.get("prompt_tokens") or len(prompt) // 4,
+            reported.get("completion_tokens") or len(content or "") // 4, content, reported)
+
+
 def turn(prompt, ip: str, post=None, *, audit=None) -> dict:
     prompt = check_prompt(prompt)
     token = _token()
@@ -190,20 +207,18 @@ def turn(prompt, ip: str, post=None, *, audit=None) -> dict:
         if e.code == 429:
             raise LimitReached("the model provider is busy, try again shortly")
         raise ProviderDown(f"provider HTTP {e.code}")
-    except (OSError, ValueError) as e:
+    except OSError as e:                      # timeouts, refused connections, DNS: nothing was answered
         BUDGET.release(reserve)
         raise ProviderDown("provider unreachable") from e
-    if not isinstance(data, dict):
-        BUDGET.release(reserve)
+    except ValueError as e:                   # it answered, with a body that is not JSON: one bad reply,
+        BUDGET.spend(len(prompt) // 4, MAX_TOKENS, reserve)     # and probably a billed one
+        raise Upstream("provider sent a reply that is not JSON") from e
+    tokens_in, tokens_out, content, reported = _read_reply(data, prompt)
+    BUDGET.spend(tokens_in, tokens_out, reserve)          # every admitted call settles exactly once
+    if audit is not None:
+        audit.update(reported)
+    if content is None:
         raise Upstream("reply is not a chat completion")
-    usage = data.get("usage") or {}
-    if audit is not None and isinstance(usage, dict):
-        for field in ("prompt_tokens", "completion_tokens"):
-            value = usage.get(field)
-            if type(value) is int and value >= 0:
-                audit[field] = value
-    content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
-    BUDGET.spend(int(usage.get("prompt_tokens") or len(prompt) / 4), int(usage.get("completion_tokens") or len(content) / 4), reserve)
     m = re.search(r"\{[\s\S]*\}", content)
     if not m:
         raise Upstream("no JSON in reply")

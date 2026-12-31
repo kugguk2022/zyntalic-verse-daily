@@ -187,3 +187,31 @@ def test_a_reply_that_is_not_an_object_releases_its_reservation(live):
     with pytest.raises(live.Upstream):
         live.turn(P, "a", post=lambda body, token: ["not", "a", "chat", "completion"])
     assert live.BUDGET.pending == pytest.approx(0)
+
+
+def test_reserve_is_bounded_by_utf8_bytes_not_characters(live):
+    emoji = "You are ASCI" + "🧬" * 2000            # 4 bytes each, and several tokens each
+    assert live.reserve_for(emoji) >= len(emoji.encode("utf-8")) * live.PRICE_IN + live.MAX_TOKENS * live.PRICE_OUT
+
+
+@pytest.mark.parametrize("data", [{"choices": [None]}, {"choices": "nope"}, {"choices": [{"message": "text"}]},
+                                  {"choices": [{"message": {"content": "{}"}}], "usage": {"prompt_tokens": "many"}},
+                                  {"choices": [{"message": {"content": "{}"}}], "usage": [1, 2]}])
+def test_a_malformed_reply_never_leaks_its_reservation(live, monkeypatch, data):
+    monkeypatch.setattr(live, "DAILY_CALLS", 100)
+    try:
+        live.turn(P, "a", post=lambda body, token: data)
+    except live.Upstream as e:
+        assert not isinstance(e, live.ProviderDown)
+    assert live.BUDGET.pending == pytest.approx(0)
+
+
+def test_a_body_that_is_not_json_is_a_bad_reply_not_an_outage(live):
+    import json as _json
+
+    def garbled(body, token):
+        return _json.loads("{truncated")
+    with pytest.raises(live.Upstream) as err:
+        live.turn(P, "a", post=garbled)
+    assert not isinstance(err.value, live.ProviderDown)
+    assert live.BUDGET.pending == pytest.approx(0)
