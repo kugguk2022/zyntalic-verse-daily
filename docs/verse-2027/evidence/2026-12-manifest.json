@@ -1,0 +1,151 @@
+{
+  "repo": "kugguk/zyntalic-verse-archive",
+  "revision": "583852311aefd6e02ad21d4fe1d7c32d7eb83ca8",
+  "scope": "day files 2026-12-21..2026-12-29 as listed by the Hub tree API for this revision; state.json and index.json advance every run and are not pinned",
+  "files": {
+    "tracks/director/days/2026-12-21-run0001.jsonl": {
+      "size": 79151,
+      "oid": "778a7059f3ac1626b217d311687994fbc84499f5"
+    },
+    "tracks/director/days/2026-12-22-run0002.jsonl": {
+      "size": 86432,
+      "oid": "511ab318a2d73ef541e5eb1ce285a945dac3228d"
+    },
+    "tracks/director/days/2026-12-23-run0003.jsonl": {
+      "size": 85006,
+      "oid": "a130d91eb20a51727d206f9684109cdc910c861b"
+    },
+    "tracks/director/days/2026-12-24-run0004.jsonl": {
+      "size": 78358,
+      "oid": "8f3390562337eb3b3f7aeae311e36e1d5efed73b"
+    },
+    "tracks/director/days/2026-12-25-run0005.jsonl": {
+      "size": 83350,
+      "oid": "8b55e6646f58655352bf664e3c28c5f09d7f7ae1"
+    },
+    "tracks/director/days/2026-12-26-run0006.jsonl": {
+      "size": 81035,
+      "oid": "d8949e7d0759ebd33ec32a8ddae88bf60436b7a0"
+    },
+    "tracks/director/days/2026-12-27-run0007.jsonl": {
+      "size": 83103,
+      "oid": "577c4bc1e8404bc878c022641991774a877592c8"
+    },
+    "tracks/director/days/2026-12-28-run0008.jsonl": {
+      "size": 81472,
+      "oid": "0e6e28ce8ff4e4a90639a7b3b959b58f7b4ad662"
+    },
+    "tracks/director/days/2026-12-29-run0009.jsonl": {
+      "size": 87714,
+      "oid": "88e679e5c6e5f98126feb6b96ed813ed887fc7e5"
+    },
+    "tracks/free/days/2026-12-21-run0001.jsonl": {
+      "size": 103768,
+      "oid": "be0fe7b8f22a178b82746b39fd9de217c9e14a81"
+    },
+    "tracks/free/days/2026-12-22-run0002.jsonl": {
+      "size": 105350,
+      "oid": "d2e039a425ad1d34d02fbcdd4dbcb93fb1084364"
+    },
+    "tracks/free/days/2026-12-23-run0003.jsonl": {
+      "size": 105570,
+      "oid": "e8466cabeb11248e7918310784f06141cd6806b7"
+    },
+    "tracks/free/days/2026-12-24-run0004.jsonl": {
+      "size": 106680,
+      "oid": "be941dc1cd0b1f0a00a8c85f3633afd79773ebc7"
+    },
+    "tracks/free/days/2026-12-25-run0005.jsonl": {
+      "size": 102481,
+      "oid": "74010bf071b63f3204fcffed52ee6a6b87405fe6"
+    },
+    "tracks/free/days/2026-12-26-run0006.jsonl": {
+      "size": 90279,
+      "oid": "aa8833bc74d04e6cf564d2ae791212d86979af2f"
+    },
+    "tracks/free/days/2026-12-27-run0007.jsonl": {
+      "size": 104009,
+      "oid": "be007d58210294e44bb7ca4d5d8194f5c5f8f4ce"
+    },
+    "tracks/free/days/2026-12-28-run0008.jsonl": {
+      "size": 106612,
+      "oid": "192f27e857a94d5085e0dfc59accbd79a73f0694"
+    },
+    "tracks/free/days/2026-12-29-run0009.jsonl": {
+      "size": 115996,
+      "oid": "1abfc09a0848b2b73588dcd3c6e1364cd921382d"
+    },
+    "tracks/random/days/2026-12-21-run0001.jsonl": {
+      "size": 95249,
+      "oid": "7e9c634124558b520ea5df5e361f19e0e1131f9c"
+    },
+    "tracks/random/days/2026-12-22-run0002.jsonl": {
+      "size": 102842,
+      "oid": "08b54db93182473b118e22468632851e5590152f"
+    },
+    "tracks/random/days/2026-12-23-run0003.jsonl": {
+      "size": 103156,
+      "oid": "5e0eb6195f4a86e313fe339409e7543ed3ef669a"
+    },
+    "tracks/random/days/2026-12-24-run0004.jsonl": {
+      "size": 101123,
+      "oid": "1e2ee4a0b7d28015ba535b6aaaffea2043885c87"
+    },
+    "tracks/random/days/2026-12-25-run0005.jsonl": {
+      "size": 102035,
+      "oid": "a72697d8b9c5a9d21ac852d6c0a3085507464254"
+    },
+    "tracks/random/days/2026-12-26-run0006.jsonl": {
+      "size": 104035,
+      "oid": "7f2067cdae69478e19cdb7e65a42a08ead6cb089"
+    },
+    "tracks/random/days/2026-12-27-run0007.jsonl": {
+      "size": 105936,
+      "oid": "c4e76e9147eacd8610f1b4434303c189dc4b5156"
+    },
+    "tracks/random/days/2026-12-28-run0008.jsonl": {
+      "size": 102763,
+      "oid": "65f842fa5ccea9c126cc47f1ec1ce5231b0be73a"
+    },
+    "tracks/random/days/2026-12-29-run0009.jsonl": {
+      "size": 106070,
+      "oid": "c331679bf9c3222ac16664b6405698300dce998f"
+    },
+    "tracks/rules/days/2026-12-21-run0001.jsonl": {
+      "size": 113651,
+      "oid": "fbc6af6fdb160e3b769051c5bf1d7f75dc834488"
+    },
+    "tracks/rules/days/2026-12-22-run0002.jsonl": {
+      "size": 117014,
+      "oid": "af33b8ef116edaa1376d33f0d431895dc389d158"
+    },
+    "tracks/rules/days/2026-12-23-run0003.jsonl": {
+      "size": 115490,
+      "oid": "54990e0ecff47e633003e40b1b5d537d0172ff5d"
+    },
+    "tracks/rules/days/2026-12-24-run0004.jsonl": {
+      "size": 118798,
+      "oid": "4181c62521e0041305231a3f0fcbf3a57d30c40d"
+    },
+    "tracks/rules/days/2026-12-25-run0005.jsonl": {
+      "size": 119555,
+      "oid": "1f82bbfec457ba294d3f7aa6839059fa4da79363"
+    },
+    "tracks/rules/days/2026-12-26-run0006.jsonl": {
+      "size": 120715,
+      "oid": "e808b996d18ac7be33b8910e3b27c78018846736"
+    },
+    "tracks/rules/days/2026-12-27-run0007.jsonl": {
+      "size": 118196,
+      "oid": "4a74beab31e0e2e54a3ff57c09b97131fd4f7304"
+    },
+    "tracks/rules/days/2026-12-28-run0008.jsonl": {
+      "size": 116039,
+      "oid": "c7871fa969e8e757c38b4d9a981c8a80a1692ae5"
+    },
+    "tracks/rules/days/2026-12-29-run0009.jsonl": {
+      "size": 118829,
+      "oid": "080922f15b641a870ae9b329619b1235bb839ae8"
+    }
+  }
+}

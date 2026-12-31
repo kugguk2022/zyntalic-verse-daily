@@ -1,0 +1,161 @@
+{
+  "revision_supplied_by_operator": "583852311aefd6e02ad21d4fe1d7c32d7eb83ca8",
+  "start": "2026-12-21",
+  "end_inclusive": "2026-12-29",
+  "archive_format": "v1",
+  "tracks": {
+    "free": {
+      "measures": {
+        "runs": 9,
+        "finalized": 8,
+        "turns": 915,
+        "model_turns": 872,
+        "local_turns": 43,
+        "judged": 96,
+        "judged_local": 4,
+        "tagged_turns": 685,
+        "linked_in_raw": 0,
+        "linked_in_display": 0,
+        "finalized_generator_calls": 1113,
+        "finalized_judge_calls": 96,
+        "finalized_model_runs": 8,
+        "model_runs_at_140": 7
+      },
+      "dates": {
+        "2026-12-21": 1,
+        "2026-12-22": 1,
+        "2026-12-23": 1,
+        "2026-12-24": 1,
+        "2026-12-25": 1,
+        "2026-12-26": 1,
+        "2026-12-27": 1,
+        "2026-12-28": 1,
+        "2026-12-29": 1
+      },
+      "days_without_records": 0
+    },
+    "director": {
+      "measures": {
+        "runs": 9,
+        "finalized": 9,
+        "turns": 765,
+        "model_turns": 546,
+        "local_turns": 219,
+        "judged": 108,
+        "judged_local": 24,
+        "tagged_turns": 241,
+        "linked_in_raw": 0,
+        "linked_in_display": 0,
+        "finalized_generator_calls": 1260,
+        "finalized_judge_calls": 108,
+        "finalized_model_runs": 9,
+        "model_runs_at_140": 9
+      },
+      "dates": {
+        "2026-12-21": 1,
+        "2026-12-22": 1,
+        "2026-12-23": 1,
+        "2026-12-24": 1,
+        "2026-12-25": 1,
+        "2026-12-26": 1,
+        "2026-12-27": 1,
+        "2026-12-28": 1,
+        "2026-12-29": 1
+      },
+      "days_without_records": 0
+    },
+    "random": {
+      "measures": {
+        "runs": 9,
+        "finalized": 9,
+        "turns": 927,
+        "model_turns": 870,
+        "local_turns": 57,
+        "judged": 108,
+        "judged_local": 6,
+        "tagged_turns": 659,
+        "linked_in_raw": 0,
+        "linked_in_display": 0,
+        "finalized_generator_calls": 1257,
+        "finalized_judge_calls": 108,
+        "finalized_model_runs": 9,
+        "model_runs_at_140": 8
+      },
+      "dates": {
+        "2026-12-21": 1,
+        "2026-12-22": 1,
+        "2026-12-23": 1,
+        "2026-12-24": 1,
+        "2026-12-25": 1,
+        "2026-12-26": 1,
+        "2026-12-27": 1,
+        "2026-12-28": 1,
+        "2026-12-29": 1
+      },
+      "days_without_records": 0
+    },
+    "rules": {
+      "measures": {
+        "runs": 9,
+        "finalized": 9,
+        "turns": 1080,
+        "model_turns": 0,
+        "local_turns": 1080,
+        "judged": 0,
+        "judged_local": 0,
+        "tagged_turns": 492,
+        "linked_in_raw": 0,
+        "linked_in_display": 0,
+        "finalized_generator_calls": 0,
+        "finalized_judge_calls": 0,
+        "finalized_model_runs": 0,
+        "model_runs_at_140": 0
+      },
+      "dates": {
+        "2026-12-21": 1,
+        "2026-12-22": 1,
+        "2026-12-23": 1,
+        "2026-12-24": 1,
+        "2026-12-25": 1,
+        "2026-12-26": 1,
+        "2026-12-27": 1,
+        "2026-12-28": 1,
+        "2026-12-29": 1
+      },
+      "days_without_records": 0
+    }
+  },
+  "incomplete": [
+    {
+      "track": "free",
+      "date": "2026-12-26",
+      "run": 6,
+      "saved": 91
+    }
+  ],
+  "status": "DESCRIPTIVE ONLY",
+  "outside_scope": [
+    "provider bills",
+    "live Space credentials",
+    "policy causality",
+    "model quality",
+    "missing attempts outside the archive"
+  ],
+  "limits": "Model and judge calls cover finalized runs only. A text match cannot prove comprehension. A second run on a date cannot prove separate scheduled slots.",
+  "total": {
+    "runs": 36,
+    "finalized": 35,
+    "turns": 3687,
+    "model_turns": 2288,
+    "local_turns": 1399,
+    "judged": 312,
+    "judged_local": 34,
+    "tagged_turns": 2077,
+    "linked_in_raw": 0,
+    "linked_in_display": 0,
+    "finalized_generator_calls": 3630,
+    "finalized_judge_calls": 312,
+    "finalized_model_runs": 26,
+    "model_runs_at_140": 24
+  }
+}

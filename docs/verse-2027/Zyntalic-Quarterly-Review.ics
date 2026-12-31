@@ -1,0 +1,60 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Zyntalic Verse//Quarterly review//EN
+CALSCALE:GREGORIAN
+BEGIN:VTIMEZONE
+TZID:Europe/London
+COMMENT:This timezone only works from 2026-01-01 to 2040-12-31.
+BEGIN:STANDARD
+DTSTART:20260101T000000
+TZNAME:GMT
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:20260329T020000
+RDATE:20270328T020000,20280326T020000,20290325T020000,20300331T020000,2031
+ 0330T020000,20320328T020000,20330327T020000,20340326T020000,20350325T02000
+ 0,20360330T020000,20370329T020000,20380328T020000,20390327T020000,20400325
+ T020000
+TZNAME:BST
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0100
+END:DAYLIGHT
+BEGIN:STANDARD
+DTSTART:20261025T020000
+RDATE:20271031T020000,20281029T020000,20291028T020000,20301027T020000,2031
+ 1026T020000,20321031T020000,20331030T020000,20341029T020000,20351028T02000
+ 0,20361026T020000,20371025T020000,20381031T020000,20391030T020000,20401028
+ T020000
+TZNAME:GMT
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+SUMMARY:Review Zyntalic Verse learning and reliability
+DTSTART;TZID=Europe/London:20270401T090000
+DTEND;TZID=Europe/London:20270401T094500
+DTSTAMP:20261230T181554Z
+UID:zyntalic-verse-quarterly-20270401@zyntalic.local
+RRULE:FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=1
+DESCRIPTION:Review the previous UTC calendar quarter. Use Quarterly-review
+ .md in Zyntalic-Review-Kit.zip and the release criteria in Zyntalic-Verse-
+ 2027.pdf.\n\n1. Pin code\, deployed Space and archive revisions. Reconcile
+  AM/PM slots\, restart safety\, duplicate rewards and approved cost.\n2. C
+ ompare the candidate and frozen control on agent behaviour\, delayed word 
+ comprehension\, recovery and joint tasks. Check fallback and leakage.\n3. 
+ Record PROMOTE\, HOLD\, REVISE or ROLL BACK for each\, with evidence\, an 
+ owner and retest date. Keep the review read-only.\n\nhttps://huggingface.c
+ o/datasets/kugguk/zyntalic-verse-archive\nhttps://kugguk-zyntalic-dual.hf.
+ space/api/verse/status
+TRANSP:TRANSPARENT
+URL:https://github.com/kugguk2022/zyntalic-verse-daily
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Zyntalic Verse quarterly review in 30 minutes
+TRIGGER:-PT30M
+END:VALARM
+END:VEVENT
+END:VCALENDAR
