@@ -85,3 +85,105 @@ def test_provider_errors_map_to_upstream_or_limit(live):
         live.turn("You are ASCI, x", "b", post=down)
     with pytest.raises(live.Upstream):
         live.turn("You are ASCI, x", "c", post=reply("no json here"))
+
+
+P = "You are ASCI, one of two rival AI beings"
+
+
+def test_in_flight_calls_count_against_the_monthly_cap(live):
+    # Nothing has been charged yet, but every admitted call holds a reservation until it settles.
+    reserve = live.reserve_for(P)
+    assert reserve > 0
+    admitted = 0
+    for n in range(400):
+        try:
+            live.BUDGET.take(f"ip{n}", reserve)      # a different visitor each time: only the cap can stop these
+            admitted += 1
+        except live.LimitReached as e:
+            assert "monthly budget" in str(e) or "daily limit" in str(e)
+            break
+    assert admitted >= 1
+    assert live.BUDGET.usd + live.BUDGET.pending <= live.MONTHLY_USD
+
+
+def test_a_call_that_would_cross_the_cap_is_refused_before_it_is_sent(live, monkeypatch):
+    monkeypatch.setattr(live, "DAILY_CALLS", 10_000)
+    live.BUDGET.status()                                              # start this month's ledger
+    live.BUDGET.usd = live.MONTHLY_USD - live.reserve_for(P) / 2      # less than one call left
+    sent = []
+    with pytest.raises(live.LimitReached, match="monthly budget"):
+        live.turn(P, "a", post=lambda body, token: sent.append(body))
+    assert sent == []
+    assert live.BUDGET.status()["reason"] == "monthly budget"
+
+
+def test_reservation_is_held_during_the_call_and_replaced_by_the_real_cost(live):
+    seen = {}
+
+    def post(body, token):
+        seen["pending"] = live.BUDGET.pending
+        return reply('{"line": "x"}', 1000, 100)(body, token)
+    live.turn(P, "a", post=post)
+    assert seen["pending"] == pytest.approx(live.reserve_for(P))
+    assert live.BUDGET.pending == pytest.approx(0)
+    assert live.BUDGET.usd == pytest.approx(1000 * live.PRICE_IN + 100 * live.PRICE_OUT)
+
+
+def test_reservation_is_released_when_the_provider_fails(live):
+    def down(body, token):
+        raise urllib.error.HTTPError("u", 503, "down", {}, io.BytesIO(b""))
+    with pytest.raises(live.Upstream):
+        live.turn(P, "a", post=down)
+    assert live.BUDGET.pending == pytest.approx(0) and live.BUDGET.usd == 0
+
+
+def test_reserve_covers_one_token_per_character_and_the_full_reply(live):
+    long = "You are ASCI" + "한" * 5000
+    assert live.reserve_for(long) >= len(long) * live.PRICE_IN + 420 * live.PRICE_OUT
+
+
+def test_outages_are_distinguished_from_malformed_replies(live, monkeypatch):
+    monkeypatch.setattr(live, "DAILY_CALLS", 100)
+    def http(code):
+        def post(body, token):
+            raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(b""))
+        return post
+
+    def timeout(body, token):
+        raise TimeoutError("timed out")
+    for n, post in enumerate((http(401), http(503), timeout)):
+        with pytest.raises(live.ProviderDown):
+            live.turn(P, f"down{n}", post=post)
+    monkey = reply("no json here")
+    with pytest.raises(live.Upstream) as bad:
+        live.turn(P, "bad", post=monkey)
+    assert not isinstance(bad.value, live.ProviderDown)
+
+
+@pytest.mark.parametrize("header,peer,expected", [
+    ("1.2.3.4", "10.0.0.9", "1.2.3.4"),
+    ("9.9.9.9, 1.2.3.4", "10.0.0.9", "1.2.3.4"),            # the left entry is whatever the caller typed
+    ("7.7.7.7, 9.9.9.9, 1.2.3.4", "10.0.0.9", "1.2.3.4"),
+    ("1.2.3.4, 10.16.0.5", "10.0.0.9", "1.2.3.4"),          # internal proxy hops are skipped
+    ("1.2.3.4:51234", "10.0.0.9", "1.2.3.4"),
+    ("2606:4700:4700::1111", "10.0.0.9", "2606:4700:4700::1111"),
+    ("not-an-ip, 10.0.0.1", "8.8.4.4", "8.8.4.4"),          # nothing usable: fall back to the peer
+    ("", "8.8.4.4", "8.8.4.4"),
+    (None, None, "?"),
+])
+def test_client_ip_ignores_forwarded_entries_a_caller_can_forge(live, header, peer, expected):
+    assert live.client_ip(header, peer) == expected
+
+
+def test_varying_the_forged_part_of_the_header_does_not_dodge_the_visitor_limit(live):
+    ok = reply('{"line": "x"}', 1, 1)
+    for n in range(2):                                        # VERSE_IP_CALLS is 2 in this fixture
+        live.turn(P, live.client_ip(f"5.5.5.{n}, 1.2.3.4", "10.0.0.9"), post=ok)
+    with pytest.raises(live.LimitReached, match="too many requests"):
+        live.turn(P, live.client_ip("6.6.6.6, 1.2.3.4", "10.0.0.9"), post=ok)
+
+
+def test_a_reply_that_is_not_an_object_releases_its_reservation(live):
+    with pytest.raises(live.Upstream):
+        live.turn(P, "a", post=lambda body, token: ["not", "a", "chat", "completion"])
+    assert live.BUDGET.pending == pytest.approx(0)

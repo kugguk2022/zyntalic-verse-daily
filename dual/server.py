@@ -92,7 +92,7 @@ async def verse_turn(request: Request):
         body = json.loads(raw)
     except (ValueError, RecursionError):
         return JSONResponse({"detail": "invalid JSON"}, status_code=400)
-    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "?")
+    ip = verse_live.client_ip(request.headers.get("x-forwarded-for"), request.client.host if request.client else None)
     prompt = body.get("prompt") if isinstance(body, dict) else None
     try:
         from starlette.concurrency import run_in_threadpool
@@ -101,8 +101,10 @@ async def verse_turn(request: Request):
         return JSONResponse({"detail": str(e)}, status_code=400)
     except verse_live.LimitReached as e:
         return JSONResponse({"detail": str(e)}, status_code=429)
-    except verse_live.Upstream as e:
-        return JSONResponse({"detail": str(e)}, status_code=502)
+    except verse_live.ProviderDown as e:        # an outage: the page stops asking and evolves locally
+        return JSONResponse({"detail": str(e), "code": "provider_down"}, status_code=503)
+    except verse_live.Upstream as e:            # one unusable reply: the page retries next turn
+        return JSONResponse({"detail": str(e), "code": "bad_reply"}, status_code=502)
 
 
 @server.get("/verse", include_in_schema=False)
