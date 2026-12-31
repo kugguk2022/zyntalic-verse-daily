@@ -1,0 +1,54 @@
+name: QA Verse rehearsal (offline)
+
+# Manual only. Rehearses the QA lane's mechanics with synthetic turns: slot identity, the shared spend
+# ledger, transactional publish, duplicate dispatch and a rollback drill. It makes no provider call,
+# uses no secrets, reads and writes no archive or Space, and never touches production state.
+# A live QA lane needs its own archive, a scoped identity and an approved spend limit first.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Consecutive days to rehearse (the release gate needs 7)"
+        default: "7"
+      seed:
+        description: "Seed for the synthetic turns"
+        default: "2027"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-verse
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSE_ENV: qa
+      DAYS: ${{ inputs.days }}
+      SEED: ${{ inputs.seed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest
+      - name: Acceptance simulations
+        run: python -m pytest -q tests/test_slot_protocol.py tests/test_qa_offline.py
+      - name: Offline rehearsal
+        run: python runner/qa_offline.py --store "$RUNNER_TEMP/qa-store" --days "$DAYS" --seed "$SEED" --out qa-report/report.json
+      - name: Show the report
+        if: ${{ always() && hashFiles('qa-report/report.json') != '' }}
+        run: |
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat qa-report/report.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the report
+        if: ${{ always() && hashFiles('qa-report/report.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-rehearsal-${{ github.run_id }}
+          path: qa-report
+          retention-days: 90
